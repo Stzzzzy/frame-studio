@@ -2,25 +2,27 @@ import 'dart:typed_data';
 
 import 'package:exif/exif.dart';
 
-/// 从照片 EXIF 生成相机参数水印文字。
-Future<String?> captionFromExif(Uint8List bytes) async {
+import 'shot_info.dart';
+
+/// 从照片 EXIF 读取拍摄参数；没有 EXIF（例如胶片扫描件）时返回 null。
+Future<ShotInfo?> shotInfoFromExif(Uint8List bytes) async {
   final tags = await readExifFromBytes(bytes);
   if (tags.isEmpty) return null;
-  String? t(String key) => tags[key]?.printable.trim();
+  String t(String key) => tags[key]?.printable.trim() ?? '';
 
-  final model = t('Image Model');
-  final focal = t('EXIF FocalLength');
-  final fNumber = t('EXIF FNumber');
-  final exposure = t('EXIF ExposureTime');
-  final iso = t('EXIF ISOSpeedRatings');
-
-  final params = [
-    if (focal != null) '${_num(focal)}mm',
-    if (fNumber != null) 'f/${_num(fNumber)}',
-    if (exposure != null) '${exposure}s',
-    if (iso != null) 'ISO$iso',
-  ].join(' ');
-  return [if (model != null) model, if (params.isNotEmpty) params].join(' · ');
+  final info = ShotInfo(
+    camera: [t('Image Make'), t('Image Model')]
+        .where((s) => s.isNotEmpty)
+        .join(' ')
+        .replaceAllMapped(RegExp(r'^(\S+) \1 ', caseSensitive: false), (m) => '${m[1]} '),
+    lens: t('EXIF LensModel'),
+    focalLength: _num(t('EXIF FocalLength')),
+    aperture: _num(t('EXIF FNumber')),
+    shutter: t('EXIF ExposureTime'),
+    iso: t('EXIF ISOSpeedRatings'),
+    date: t('EXIF DateTimeOriginal').split(' ').first.replaceAll(':', '.'),
+  );
+  return info.isEmpty ? null : info;
 }
 
 /// "18/10" -> "1.8"

@@ -16,7 +16,9 @@ jobs:
           channel: stable
       - name: 生成平台目录（首次）
         shell: bash
-        run: '[ -d windows ] || flutter create --platforms=windows,ios --project-name frame_studio .'
+        run: |
+          [ -d windows ] || flutter create --platforms=windows,ios --project-name frame_studio .
+          rm -f test/widget_test.dart  # flutter create 生成的模板测试，与本项目无关
       - run: flutter pub get
       - run: flutter test
       - run: flutter build windows --release
@@ -34,6 +36,8 @@ jobs:
         with:
           channel: stable
       - name: 生成平台目录（首次）
-        run: '[ -d ios ] || flutter create --platforms=windows,ios --project-name frame_studio .'
+        run: |
+          [ -d ios ] || flutter create --platforms=windows,ios --project-name frame_studio .
+          rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter build ios --release --no-codesign

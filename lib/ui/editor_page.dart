@@ -8,6 +8,8 @@ import '../core/aspect_ratios.dart';
 import '../core/exif_caption.dart';
 import '../core/layout_spec.dart';
 import '../core/renderer.dart';
+import '../core/shot_info.dart';
+import 'shot_info_panel.dart';
 
 /// MVP 编辑页：选图 → 选印框/比例/拼图 → 预览 → 导出。
 class EditorPage extends StatefulWidget {
@@ -25,7 +27,7 @@ class _EditorPageState extends State<EditorPage> {
   FitMode _fit = FitMode.fill;
   FillBackground _bg = FillBackground.solid;
   (int, int) _grid = (1, 1);
-  String? _caption;
+  ShotInfo _info = const ShotInfo();
 
   LayoutSpec get _spec {
     final slots = LayoutSpec.grid(_grid.$1, _grid.$2);
@@ -39,7 +41,7 @@ class _EditorPageState extends State<EditorPage> {
       fitMode: _fit,
       background: _bg,
       frame: _frame,
-      caption: _caption,
+      caption: _info.isEmpty ? null : _info.toCaption(),
     );
   }
 
@@ -53,7 +55,8 @@ class _EditorPageState extends State<EditorPage> {
       final codec = await ui.instantiateImageCodec(bytes);
       _images[path] = (await codec.getNextFrame()).image;
       _paths.add(path);
-      _caption ??= await captionFromExif(bytes);
+      // 第一张有 EXIF 的照片自动填参数；胶片扫描件没有 EXIF，保持手动填写的内容。
+      if (_info.isEmpty) _info = await shotInfoFromExif(bytes) ?? _info;
     }
     setState(() {});
   }
@@ -131,6 +134,8 @@ class _EditorPageState extends State<EditorPage> {
           for (final g in [(1, 1), (2, 1), (2, 2), (3, 3)])
             ChoiceChip(label: Text('${g.$1}×${g.$2}'), selected: g == _grid, onSelected: (_) => setState(() => _grid = g)),
         ]),
+        const SizedBox(height: 12),
+        ShotInfoPanel(info: _info, onChanged: (v) => setState(() => _info = v)),
       ],
     );
   }

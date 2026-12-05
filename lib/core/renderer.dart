@@ -39,11 +39,12 @@ void paintLayout(
     _paintImage(canvas, r, img, spec, slot);
   }
 
-  if (spec.frame == FrameStyle.exifBar && spec.caption != null) {
+  if ((spec.frame == FrameStyle.exifBar || spec.frame == FrameStyle.polaroid) &&
+      (spec.caption?.isNotEmpty ?? false)) {
     final tp = TextPainter(
       text: TextSpan(
         text: spec.caption,
-        style: TextStyle(color: const Color(0xFF222222), fontSize: fw * 0.9),
+        style: TextStyle(color: const Color(0xFF222222), fontSize: fw * 0.75, height: 1.3),
       ),
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: content.width);
