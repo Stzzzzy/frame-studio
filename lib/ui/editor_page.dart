@@ -20,6 +20,7 @@ import '../core/brand_style.dart';
 import '../core/photo_item.dart';
 import '../core/renderer.dart';
 import '../core/settings.dart';
+import 'color_field.dart';
 import '../core/shot_info.dart';
 import '../core/split.dart';
 import '../core/tiff_decode.dart';
@@ -59,6 +60,8 @@ class _EditorPageState extends State<EditorPage> {
   List<PhotoItem?> _slotPhotos = [];
   int? _activeSlot; // 拖动交换时高亮的目标格子
   int? _dragSlot; // 正在拖动的格子
+  int? _hoverSlot; // 鼠标停在哪个格子上（显示 ×）
+  bool _dragOut = false; // 拖出画布：松手即从格子移除
   Offset _dragStartFocus = Offset.zero;
   final _focus = <String, Offset>{}; // 每张照片的裁切位置
   double _textScale = 1.0;
@@ -75,6 +78,9 @@ class _EditorPageState extends State<EditorPage> {
   Color _dividerColor = const Color(0xFFFFFFFF);
   double _outerBorder = 0; // 拼图外边框（占画布短边比例）
   FrameStyle _frame = FrameStyle.exifBar;
+  CaptionPlace _captionPlace = CaptionPlace.below; // 无框时文字位置
+  Color? _textColor; // null = 自动
+  String _textFont = 'Inter';
   Color _frameColor = const Color(0xFFFFFFFF);
   FitMode _fit = FitMode.crop;
   FillBackground _bg = FillBackground.solid;
@@ -123,7 +129,8 @@ class _EditorPageState extends State<EditorPage> {
     final info = p != null && p.printInfo && !p.info.isEmpty ? p.info : null;
     final base = LayoutSpec(
       aspect: 1,
-      contentAspect: _aspect.isOriginal && p != null ? p.image.width / p.image.height : null,
+      // 原比例，或“完整放进”平台比例：照片保持自身比例居中，多出来的地方直接算作边框（只有一层边，不会框里再套一层留白）。
+      contentAspect: (_aspect.isOriginal || _fit == FitMode.fill) && p != null ? p.image.width / p.image.height : null,
       slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: p?.path, focus: _focus[p?.path] ?? Offset.zero)],
       fitMode: _fit,
       background: _bg,
@@ -134,6 +141,9 @@ class _EditorPageState extends State<EditorPage> {
       fields: _fields,
       textScale: _textScale,
       captionAlign: _captionAlign,
+      captionPlace: _captionPlace,
+      textColor: _textColor,
+      textFont: _textFont,
     );
     return base.copyWith(aspect: _aspect.isOriginal ? canvasAspectForContent(base) : _aspect.ratio);
   }
@@ -243,6 +253,15 @@ class _EditorPageState extends State<EditorPage> {
 
   PhotoItem? _photoInSlot(int i, bool collage) => collage ? _slotPhotos[i] : _current;
 
+  /// 把照片从拼图格子里拿掉（照片仍在候选区）。
+  void _removeFromSlot(int i) {
+    if (i < 0 || i >= _slotPhotos.length || _slotPhotos[i] == null) return;
+    setState(() {
+      _slotPhotos[i] = null;
+      if (_activeSlot == i) _activeSlot = null;
+    });
+  }
+
   void _panStart(Offset pos, List<Rect> rects, bool collage) {
     final i = rects.indexWhere((r) => r.contains(pos));
     final p = i < 0 ? null : _photoInSlot(i, collage);
@@ -251,12 +270,19 @@ class _EditorPageState extends State<EditorPage> {
     _dragStartFocus = _focus[p.path] ?? Offset.zero;
   }
 
-  void _panUpdate(Offset pos, Offset delta, List<Rect> rects, bool collage) {
+  void _panUpdate(Offset pos, Offset delta, List<Rect> rects, bool collage, Size box) {
     final i = _dragSlot;
     if (i == null) return;
     final p = _photoInSlot(i, collage)!;
     final over = collage ? rects.indexWhere((r) => r.contains(pos)) : i;
+    final out = collage && !(Offset.zero & box).inflate(16).contains(pos);
     setState(() {
+      _dragOut = out;
+      if (out) {
+        _activeSlot = null;
+        _focus[p.path] = _dragStartFocus;
+        return;
+      }
       if (collage && over >= 0 && over != i) {
         // 拖到了别的格子上：准备交换，裁切位置恢复。
         _activeSlot = over;
@@ -281,6 +307,14 @@ class _EditorPageState extends State<EditorPage> {
   void _panEnd() {
     setState(() {
       final i = _dragSlot, j = _activeSlot;
+      if (i != null && _dragOut && _mode == EditorMode.collage) {
+        _slotPhotos[i] = null; // 拖出画布（例如拖回候选区）松手：从格子里拿掉
+        _dragOut = false;
+        _dragSlot = null;
+        _activeSlot = null;
+        return;
+      }
+      _dragOut = false;
       if (i != null && j != null) {
         final a = _slotPhotos[i];
         _slotPhotos[i] = _slotPhotos[j];
@@ -810,11 +844,30 @@ class _EditorPageState extends State<EditorPage> {
         // Delete / Backspace 删除候选区里多选的照片；正在输入文字时不拦截。
         onKeyEvent: (node, e) {
           final key = e.logicalKey;
-          if (e is KeyDownEvent &&
-              (key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace) &&
-              _picked.isNotEmpty &&
-              !_isEditingText()) {
+          if (e is! KeyDownEvent || _isEditingText()) return KeyEventResult.ignored;
+          final isDel = key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace;
+          final ctrl = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+          // 拼图：选中了画布上的格子时，Delete 把照片从格子里拿掉（不删候选区的照片）。
+          if (isDel && _mode == EditorMode.collage && _activeSlot != null && _activeSlot! < _slotPhotos.length &&
+              _slotPhotos[_activeSlot!] != null) {
+            _removeFromSlot(_activeSlot!);
+            return KeyEventResult.handled;
+          }
+          if (isDel && _picked.isNotEmpty) {
             _deletePicked();
+            return KeyEventResult.handled;
+          }
+          if (ctrl && key == LogicalKeyboardKey.keyA) {
+            setState(() => _picked
+              ..clear()
+              ..addAll(_photos));
+            return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.escape && (_picked.isNotEmpty || _activeSlot != null)) {
+            setState(() {
+              _picked.clear();
+              _activeSlot = null;
+            });
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
@@ -899,6 +952,12 @@ class _EditorPageState extends State<EditorPage> {
             picked: _picked,
             onDeletePicked: _picked.isEmpty ? null : _deletePicked,
             onClearPicked: () => setState(_picked.clear),
+            onCheckPicked: (v) => setState(() {
+              for (final p in _picked) {
+                p.selected = v;
+              }
+              _toast(v ? '已勾选 ${_picked.length} 张' : '已取消勾选 ${_picked.length} 张');
+            }),
             badgeOf: _mode == EditorMode.collage
                 ? (p) {
                     final i = _slotPhotos.indexOf(p);
@@ -969,16 +1028,62 @@ class _EditorPageState extends State<EditorPage> {
               },
               builder: (context, cand, _) => MouseRegion(
               cursor: _fit == FitMode.crop || collage ? SystemMouseCursors.grab : MouseCursor.defer,
+              onHover: collage
+                  ? (e) {
+                      final i = rects.indexWhere((r) => r.contains(e.localPosition));
+                      if (i != _hoverSlot) setState(() => _hoverSlot = i < 0 ? null : i);
+                    }
+                  : null,
+              onExit: collage ? (_) => setState(() => _hoverSlot = null) : null,
               child: GestureDetector(
               onPanStart: (d) => _panStart(d.localPosition, rects, collage),
-              onPanUpdate: (d) => _panUpdate(d.localPosition, d.delta, rects, collage),
+              onPanUpdate: (d) => _panUpdate(d.localPosition, d.delta, rects, collage, box.biggest),
               onPanEnd: (_) => _panEnd(),
               onPanCancel: _panEnd,
-              child: CustomPaint(
-                painter: _Preview(spec, _imageMap),
-                foregroundPainter: collage ? _SlotOverlay(rects, _activeSlot) : null,
-                size: box.biggest,
-              ),
+              // 点一下格子：选中（再点候选区照片放进去，或按 Delete 拿掉）；再点一下取消。
+              onTapUp: collage
+                  ? (d) {
+                      final i = rects.indexWhere((r) => r.contains(d.localPosition));
+                      setState(() => _activeSlot = i < 0 || i == _activeSlot ? null : i);
+                    }
+                  : null,
+              // 右键 / 长按：从格子里拿掉。
+              onSecondaryTapUp: collage
+                  ? (d) => _removeFromSlot(rects.indexWhere((r) => r.contains(d.localPosition)))
+                  : null,
+              onLongPressStart: collage
+                  ? (d) => _removeFromSlot(rects.indexWhere((r) => r.contains(d.localPosition)))
+                  : null,
+              child: Stack(clipBehavior: Clip.none, children: [
+                CustomPaint(
+                  painter: _Preview(spec, _imageMap),
+                  foregroundPainter: collage ? _SlotOverlay(rects, _activeSlot, _dragOut ? _dragSlot : null) : null,
+                  size: box.biggest,
+                ),
+                // 鼠标停在格子上 / 选中格子时，右上角显示 ×。
+                if (collage)
+                  for (final i in {?_hoverSlot, ?_activeSlot})
+                    if (i < rects.length && i < _slotPhotos.length && _slotPhotos[i] != null)
+                      Positioned(
+                        left: rects[i].right - 30,
+                        top: rects[i].top + 4,
+                        child: Tooltip(
+                          message: '从格子里拿掉（照片仍在候选区）',
+                          child: Material(
+                            color: const Color(0xCC000000),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () => _removeFromSlot(i),
+                              child: const Padding(
+                                padding: EdgeInsets.all(4),
+                                child: Icon(Icons.close, size: 16, color: Colors.white),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+              ]),
             ),
             ),
             );
@@ -1112,17 +1217,25 @@ class _EditorPageState extends State<EditorPage> {
           _captionAlign = null;
         },
             help: '参数栏：底部一条信息栏，左边机身镜头、右边参数日期。\n拍立得：底边加厚，参数居中。\n模糊卡片：原图模糊做背景，照片带圆角阴影。'),
-        if (_frame != FrameStyle.blurCard && _frame != FrameStyle.none)
-          _chips('边框颜色', const [
-            (Color(0xFFFFFFFF), '白'),
-            (Color(0xFFF3EFE6), '米白'),
-            (Color(0xFF1C1C1C), '黑'),
-          ], _frameColor, (v) => _frameColor = v),
+        if (_frame != FrameStyle.blurCard &&
+            (_frame != FrameStyle.none || _captionPlace == CaptionPlace.below || (!_aspect.isOriginal && _fit == FitMode.fill)))
+          ColorField(
+            label: _frame == FrameStyle.none ? '底色' : '边框颜色',
+            value: _frameColor,
+            onChanged: (v) => setState(() => _frameColor = v ?? _frameColor),
+          ),
         if (_frame != FrameStyle.none) ...[
           _label('边框宽度'),
           Slider(value: _frameWidth, min: 0.01, max: 0.12, onChanged: (v) => setState(() => _frameWidth = v)),
         ],
-        if (_frame != FrameStyle.none) ...[
+        if (_frame == FrameStyle.none)
+          _chips('拍摄参数放在', const [
+            (CaptionPlace.below, '照片下方'),
+            (CaptionPlace.overlayBottom, '叠在照片上（底部）'),
+            (CaptionPlace.overlayTop, '叠在照片上（顶部）'),
+          ], _captionPlace, (v) => _captionPlace = v,
+              help: '无框也能印参数：放在照片下方会加一条文字带；叠在照片上不改变照片尺寸，白字带阴影。\n是否印参数由下方“印拍摄参数”开关控制。'),
+        ...[
           _label('文字大小'),
           Slider(
             value: _textScale,
@@ -1142,6 +1255,14 @@ class _EditorPageState extends State<EditorPage> {
             ],
             _captionAlign ?? (_frame == FrameStyle.exifBar ? CaptionAlign.split : CaptionAlign.center),
             (v) => _captionAlign = v,
+          ),
+          _chips('字体（镜头 / 型号 / 参数）', captionFonts, _textFont, (v) => _textFont = v),
+          ColorField(
+            label: '文字颜色',
+            value: _textColor,
+            allowAuto: true,
+            presets: const [Color(0xFFFFFFFF), Color(0xFF1E1E1E), Color(0xFF8A8A8A), Color(0xFFF08A24), Color(0xFFB8945A)],
+            onChanged: (v) => setState(() => _textColor = v),
           ),
           OutlinedButton.icon(
             onPressed: _manageLogos,
@@ -1321,11 +1442,11 @@ class _EditorPageState extends State<EditorPage> {
         _label('外边框'),
         Slider(value: _outerBorder, min: 0, max: 0.1, onChanged: (v) => setState(() => _outerBorder = v)),
         if (_dividers || _outerBorder > 0 || (_kind == CollageKind.template && !_aspect.isOriginal))
-          _chips('分割线 / 边框颜色', const [
-            (Color(0xFFFFFFFF), '白'),
-            (Color(0xFFF3EFE6), '米白'),
-            (Color(0xFF1C1C1C), '黑'),
-          ], _dividerColor, (v) => _dividerColor = v),
+          ColorField(
+            label: '分割线 / 边框颜色',
+            value: _dividerColor,
+            onChanged: (v) => setState(() => _dividerColor = v ?? _dividerColor),
+          ),
         if (_kind != CollageKind.stack) _fitChips(),
         const Divider(height: 24),
         _label('照片顺序'),
@@ -1333,7 +1454,8 @@ class _EditorPageState extends State<EditorPage> {
           '• 在候选区按顺序点照片，依次放进格子 1、2、3…，再点一次取出\n'
           '• 把候选区的照片拖到某个格子上放进去\n'
           '• 在画布上把一个格子拖到另一个格子上松手，两张交换\n'
-          '• 在格子里小范围拖动，调整这张照片的裁切位置（“裁切铺满”时）',
+          '• 在格子里小范围拖动，调整这张照片的裁切位置（“裁切铺满”时）\n'
+          '• 拿掉格子里的照片：点格子右上角 ×、右键（iPhone 长按）、选中格子按 Delete，或把它拖出画布松手',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
@@ -1514,14 +1636,18 @@ class _CheckerPainter extends CustomPainter {
 
 /// 拼图格子编号和选中高亮（只在预览显示，不会导出）。
 class _SlotOverlay extends CustomPainter {
-  _SlotOverlay(this.rects, this.active);
+  _SlotOverlay(this.rects, this.active, [this.removing]);
   final List<Rect> rects;
   final int? active;
+  final int? removing; // 拖出画布、松手就会拿掉的格子
 
   @override
   void paint(Canvas canvas, Size size) {
     for (var i = 0; i < rects.length; i++) {
       final r = rects[i];
+      if (i == removing) {
+        canvas.drawRect(r, Paint()..color = const Color(0x66D03030));
+      }
       if (i == active) {
         canvas.drawRect(r.deflate(1.5), Paint()
           ..color = const Color(0xFFE0A050)

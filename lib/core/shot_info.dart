@@ -140,6 +140,14 @@ class ShotPresetStore {
       'CineStill 800T:800',
       'CineStill 400D:400',
     ],
+    'ECN-2 电影卷': [
+      'Kodak Vision3 50D 5203:50',
+      'Kodak Vision3 250D 5207:250',
+      'Kodak Vision3 200T 5213:200',
+      'Kodak Vision3 500T 5219:500',
+      'CineStill 50D:50',
+      'CineStill 800T:800',
+    ],
     'E6 反转片': [
       'Fujifilm Velvia 50:50',
       'Fujifilm Velvia 100:100',
@@ -161,6 +169,7 @@ class ShotPresetStore {
       'Kodak T-Max 100:100',
       'Kodak T-Max 400:400',
       'Fujifilm Acros 100 II:100',
+      'Kodak Double-X 5222:250',
     ],
   };
 

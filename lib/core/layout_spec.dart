@@ -14,6 +14,18 @@ enum FitMode {
 /// 印框文字的对齐方式。split：左右两侧（参数栏默认）。
 enum CaptionAlign { left, center, right, split }
 
+/// 无框时拍摄参数放哪：照片下方留一条白边 / 叠在照片上（下方或上方）。
+enum CaptionPlace { below, overlayBottom, overlayTop }
+
+/// 镜头、型号、参数用的字体（品牌名仍用各自的品牌字体）。
+const captionFonts = <(String, String)>[
+  ('Inter', 'Inter'),
+  ('Manrope', 'Manrope'),
+  ('IBMPlexSans', 'IBM Plex'),
+  ('DMSans', 'DM Sans'),
+  ('Montserrat', 'Montserrat'),
+];
+
 /// 填充背景。
 enum FillBackground { solid, blur }
 
@@ -70,7 +82,22 @@ class LayoutSpec {
     this.fields = ShotInfo.allFields,
     this.textScale = 1.0,
     this.captionAlign,
+    this.captionPlace = CaptionPlace.below,
+    this.textColor,
+    this.textFont = 'Inter',
   });
+
+  /// 无框时文字位置。
+  final CaptionPlace captionPlace;
+
+  /// 文字颜色；为空时按背景自动选黑/白（叠在照片上时为白字带阴影）。
+  final Color? textColor;
+
+  /// 镜头 / 型号 / 参数的字体。
+  final String textFont;
+
+  /// 文字叠在照片上（无框模式）。
+  bool get overlayText => frame == FrameStyle.none && captionPlace != CaptionPlace.below;
 
   /// 文字大小倍数。
   final double textScale;
@@ -106,7 +133,7 @@ class LayoutSpec {
   /// 显示哪些字段（ShotInfo.fieldLabels 的键）。
   final Set<String> fields;
 
-  bool get hasText => frame != FrameStyle.none && info != null && info!.toCaption(fields).isNotEmpty;
+  bool get hasText => info != null && info!.toCaption(fields).isNotEmpty;
 
   LayoutSpec copyWith({double? aspect, double? contentAspect, List<Slot>? slots}) => LayoutSpec(
         aspect: aspect ?? this.aspect,
@@ -122,6 +149,9 @@ class LayoutSpec {
         fields: fields,
         textScale: textScale,
         captionAlign: captionAlign,
+        captionPlace: captionPlace,
+        textColor: textColor,
+        textFont: textFont,
       );
 
   /// 生成 cols×rows 的网格拼图槽位。

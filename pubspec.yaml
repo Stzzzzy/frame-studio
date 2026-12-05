@@ -40,6 +40,18 @@ flutter:
     - family: Marcellus
       fonts:
         - asset: assets/fonts/Marcellus.ttf
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/Manrope.ttf
+    - family: IBMPlexSans
+      fonts:
+        - asset: assets/fonts/IBMPlexSans.ttf
+    - family: DMSans
+      fonts:
+        - asset: assets/fonts/DMSans.ttf
     - family: SpaceMono
       fonts:
         - asset: assets/fonts/SpaceMono-Regular.ttf

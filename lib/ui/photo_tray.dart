@@ -18,7 +18,11 @@ class PhotoTray extends StatelessWidget {
     this.picked = const {},
     this.onDeletePicked,
     this.onClearPicked,
+    this.onCheckPicked,
   });
+
+  /// 把多选中的照片批量勾选（true）/ 取消勾选（false）。
+  final ValueChanged<bool>? onCheckPicked;
 
   /// Ctrl / Shift 多选中的照片。
   final Set<PhotoItem> picked;
@@ -160,22 +164,36 @@ class PhotoTray extends StatelessWidget {
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                     Text('已选 ${picked.length} 张', style: const TextStyle(fontSize: 12)),
                     const SizedBox(height: 4),
-                    FilledButton.tonalIcon(
-                      onPressed: onDeletePicked,
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                      label: const Text('删除所选'),
-                    ),
-                    TextButton(onPressed: onClearPicked, child: const Text('取消选择')),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      _miniBtn(Icons.check_box_outlined, '勾选', () => onCheckPicked?.call(true)),
+                      _miniBtn(Icons.check_box_outline_blank, '不勾选', () => onCheckPicked?.call(false)),
+                    ]),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      _miniBtn(Icons.delete_outline, '删除', onDeletePicked),
+                      _miniBtn(Icons.deselect, '取消选择', onClearPicked),
+                    ]),
                   ]),
                 ),
               Padding(
                 padding: const EdgeInsets.all(8),
                 child: Tooltip(
-                  message: '导入更多\n点击选中，Ctrl 点击多选，Shift 点击连选，Delete 键删除所选',
+                  message: '导入更多\n点击选中，Ctrl 点击多选，Shift 点击连选，Ctrl+A 全选，Esc 取消选择\n多选后可批量勾选 / 不勾选 / 删除',
                   child: IconButton.outlined(onPressed: onAdd, icon: const Icon(Icons.add)),
                 ),
               ),
             ]),
     );
   }
+
+  Widget _miniBtn(IconData icon, String label, VoidCallback? onTap) => TextButton.icon(
+        onPressed: onTap,
+        style: TextButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          minimumSize: const Size(0, 30),
+          textStyle: const TextStyle(fontSize: 12),
+        ),
+        icon: Icon(icon, size: 16),
+        label: Text(label),
+      );
 }

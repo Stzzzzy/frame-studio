@@ -14,7 +14,8 @@ double _textBlockH(Size size, LayoutSpec spec) => size.shortestSide * 0.08 * spe
   final fw = spec.frameWidth * size.shortestSide;
   final t = spec.hasText ? _textBlockH(size, spec) : 0.0;
   return switch (spec.frame) {
-    FrameStyle.none => (side: 0.0, top: 0.0, bottom: 0.0),
+    // 无框：参数放照片下方时留一条文字带；叠在照片上时不占地方。
+    FrameStyle.none => (side: 0.0, top: 0.0, bottom: spec.hasText && !spec.overlayText ? t * 1.35 : 0.0),
     FrameStyle.even => (side: fw, top: fw, bottom: spec.hasText ? fw * 0.6 + t : fw),
     FrameStyle.polaroid => (side: fw, top: fw, bottom: math.max(fw * 3, t + fw)),
     // 参数栏：左右上不留边，底部一条信息栏。
@@ -105,7 +106,10 @@ void paintLayout(
   for (final s in spec.slots) {
     firstImg ??= images[s.imagePath];
   }
-  if (spec.frame == FrameStyle.blurCard && firstImg != null) {
+  // 模糊卡片，或“完整 + 模糊”放进平台比例：用照片放大模糊铺满整张画布（只有一层背景，不会套两层边）。
+  final blurAll = spec.frame == FrameStyle.blurCard ||
+      (spec.fitMode == FitMode.fill && spec.background == FillBackground.blur && spec.slots.length == 1 && spec.contentAspect != null);
+  if (blurAll && firstImg != null) {
     final src = Size(firstImg.width.toDouble(), firstImg.height.toDouble());
     final cover = applyBoxFit(BoxFit.cover, src, size);
     canvas.save();
@@ -117,7 +121,7 @@ void paintLayout(
       Paint()
         ..imageFilter = ui.ImageFilter.blur(sigmaX: size.shortestSide / 25, sigmaY: size.shortestSide / 25),
     );
-    canvas.drawRect(full, Paint()..color = const Color(0x33000000));
+    if (spec.frame == FrameStyle.blurCard) canvas.drawRect(full, Paint()..color = const Color(0x33000000));
     canvas.restore();
   }
 
@@ -142,7 +146,10 @@ void paintLayout(
     _paintImage(canvas, rects[i], img, spec, slot, radius);
   }
 
-  if (spec.hasText) _paintText(canvas, size, spec, images);
+  if (spec.hasText) {
+    _paintText(canvas, size, spec, images);
+    _shadows = null;
+  }
 }
 
 Color _textColorOn(Color bg) => bg.computeLuminance() > 0.5 ? const Color(0xFF1E1E1E) : const Color(0xFFF2F2F2);
@@ -197,6 +204,9 @@ class _Line {
   }
 }
 
+/// 当前这段文字的阴影（_paintText 里设置；绘制在单线程里进行）。
+List<Shadow>? _shadows;
+
 TextPainter _text(String text, double size, Color color,
     {String? font, double weight = 400, double width = 100, double spacing = 0.02, bool italic = false}) {
   return TextPainter(
@@ -211,6 +221,7 @@ TextPainter _text(String text, double size, Color color,
         fontVariations: [ui.FontVariation('wght', weight), if (width != 100) ui.FontVariation('wdth', width)],
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
         letterSpacing: size * spacing,
+        shadows: _shadows,
       ),
     ),
     textDirection: TextDirection.ltr,
@@ -275,14 +286,34 @@ void _paintText(Canvas canvas, Size size, LayoutSpec spec, Map<String, ui.Image>
   final small = size.shortestSide * 0.019 * spec.textScale;
   final lineGap = small * 0.4;
   final segGap = small * 0.5;
-  final color = spec.frame == FrameStyle.blurCard ? const Color(0xFFF5F5F5) : _textColorOn(spec.backgroundColor);
-  final sub = color.withValues(alpha: 0.7);
+  final overlay = spec.overlayText;
+  final blurBg = spec.frame == FrameStyle.blurCard ||
+      (spec.fitMode == FitMode.fill && spec.background == FillBackground.blur && spec.contentAspect != null);
+  final color = spec.textColor ??
+      (overlay || blurBg ? const Color(0xFFF5F5F5) : _textColorOn(spec.backgroundColor));
+  final sub = color.withValues(alpha: 0.75);
+  final font = spec.textFont;
+  // 叠在照片上 / 模糊背景时给文字加柔和阴影，保证看得清。
+  _shadows = overlay || blurBg
+      ? [Shadow(color: const Color(0x99000000), blurRadius: small * 0.6, offset: Offset(0, small * 0.08))]
+      : null;
 
-  final pad = spec.frame == FrameStyle.exifBar ? size.shortestSide * 0.035 : 0.0;
-  final left = spec.frame == FrameStyle.exifBar ? pad : content.left;
-  final right = spec.frame == FrameStyle.exifBar ? size.width - pad : content.right;
-  final area = Rect.fromLTRB(
-      left, size.height - f.bottom, right, size.height - (spec.frame == FrameStyle.exifBar ? 0 : f.side * 0.3));
+  final Rect area;
+  if (overlay) {
+    final pad = content.shortestSide * 0.045;
+    final h = _textBlockH(size, spec);
+    area = spec.captionPlace == CaptionPlace.overlayTop
+        ? Rect.fromLTWH(content.left + pad, content.top + pad * 0.6, content.width - 2 * pad, h)
+        : Rect.fromLTWH(content.left + pad, content.bottom - pad * 0.6 - h, content.width - 2 * pad, h);
+  } else {
+    // 文字带紧贴在照片下方（照片放进平台比例居中时，不会和照片隔开）。
+    final pad = spec.frame == FrameStyle.exifBar ? size.shortestSide * 0.035 : 0.0;
+    final left = spec.frame == FrameStyle.exifBar ? pad : content.left;
+    final right = spec.frame == FrameStyle.exifBar ? size.width - pad : content.right;
+    final bottomEdge = math.min(size.height, content.bottom + f.bottom);
+    area = Rect.fromLTRB(left, content.bottom,
+        right, bottomEdge - (spec.frame == FrameStyle.exifBar || spec.frame == FrameStyle.none ? 0 : f.side * 0.3));
+  }
 
   final camera = info.value('camera', fields);
   final lens = info.value('lens', fields);
@@ -296,13 +327,13 @@ void _paintText(Canvas canvas, Size size, LayoutSpec spec, Map<String, ui.Image>
       ? null
       : _Seg.text(_text(date, sz * 0.95, film.isNotEmpty ? const Color(0xFFF08A24) : sub, font: 'SpaceMono', weight: 700, spacing: 0.04));
   _Seg? paramSeg(double sz, Color c, {double weight = 600}) =>
-      params.isEmpty ? null : _Seg.text(_text(params, sz, c, font: 'Montserrat', weight: weight));
+      params.isEmpty ? null : _Seg.text(_text(params, sz, c, font: font, weight: weight));
 
   final align = spec.effectiveAlign;
   if (align == CaptionAlign.split) {
     final leftLines = [
-      _Line(_brandSegs(camera, cameraBrands, big, color, images, restWeight: 600), segGap),
-      _Line(lens.isEmpty ? [] : [_Seg.text(_text(lens, small, sub, font: 'Montserrat', weight: 500))], segGap),
+      _Line(_brandSegs(camera, cameraBrands, big, color, images, restWeight: 600, restFont: font), segGap),
+      _Line(lens.isEmpty ? [] : [_Seg.text(_text(lens, small, sub, font: font, weight: 500))], segGap),
     ];
     final rightLines = [
       _Line([?paramSeg(big, color)], segGap),
@@ -334,8 +365,8 @@ void _paintText(Canvas canvas, Size size, LayoutSpec spec, Map<String, ui.Image>
 
   // 两行：品牌机身 · 镜头 / 胶卷 参数 日期
   final line1 = _Line([
-    ..._brandSegs(camera, cameraBrands, big, color, images, restWeight: 600),
-    if (lens.isNotEmpty) _Seg.text(_text(lens, big * 0.8, sub, font: 'Montserrat', weight: 500)),
+    ..._brandSegs(camera, cameraBrands, big, color, images, restWeight: 600, restFont: font),
+    if (lens.isNotEmpty) _Seg.text(_text(lens, big * 0.8, sub, font: font, weight: 500)),
   ], segGap);
   final film2 = filmSegs(line1.isEmpty ? big : small);
   final line2 = _Line([...film2, ?paramSeg(small, sub, weight: 500), ?dateSeg(small)], segGap * 1.4);

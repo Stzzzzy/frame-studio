@@ -22,7 +22,9 @@ void main() {
       final spec = LayoutSpec(aspect: 1, slots: LayoutSpec.grid(1, 1), frame: f, info: filmOnly);
       expect(spec.hasText, isTrue, reason: '$f');
     }
-    expect(const LayoutSpec(aspect: 1, slots: [], frame: FrameStyle.none, info: filmOnly).hasText, isFalse);
+    // 无框也能印参数（下方留白或叠在照片上）
+    expect(const LayoutSpec(aspect: 1, slots: [], frame: FrameStyle.none, info: filmOnly).hasText, isTrue);
+    expect(const LayoutSpec(aspect: 1, slots: [], frame: FrameStyle.none).hasText, isFalse);
   });
 
   test('各种印框 + 文字位置 + 裁切位置都能渲染', () async {
@@ -65,6 +67,48 @@ void main() {
       );
       final out = await renderLayout(spec, {'a': img, 'logo:sony': logo, 'logo:film:kodak': logo}, 400);
       expect(out.width, 400);
+    }
+  });
+
+  test('印框 + 平台比例（完整放进）：照片保持原比例居中，四周只有一层边', () async {
+    final img = await _solid(300, 200);
+    for (final f in [FrameStyle.even, FrameStyle.polaroid, FrameStyle.exifBar, FrameStyle.none]) {
+      final spec = LayoutSpec(
+        aspect: 9 / 16,
+        contentAspect: 1.5,
+        slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: 'a')],
+        frame: f,
+        fitMode: FitMode.fill,
+        background: FillBackground.blur,
+        info: filmOnly,
+      );
+      final r = contentRect(const Size(900, 1600), spec);
+      expect(r.width / r.height, closeTo(1.5, 1e-6), reason: '$f');
+      expect(r.center.dx, closeTo(450, 1e-6));
+      final out = await renderLayout(spec, {'a': img}, 300);
+      expect(out.height, (300 * 16 / 9).round());
+    }
+  });
+
+  test('无框时参数可以放下方或叠在照片上', () async {
+    final img = await _solid(300, 200);
+    for (final place in CaptionPlace.values) {
+      final spec = LayoutSpec(
+        aspect: 1,
+        slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: 'a')],
+        frame: FrameStyle.none,
+        info: const ShotInfo(camera: 'Hasselblad 503CW', lens: 'Planar 80mm', film: 'Kodak Vision3 500T 5219'),
+        captionPlace: place,
+        textFont: 'Manrope',
+        textColor: const Color(0xFFF08A24),
+      );
+      final r = contentRect(const Size(1000, 1000), spec);
+      if (place == CaptionPlace.below) {
+        expect(r.height, lessThan(1000));
+      } else {
+        expect(r.height, 1000);
+      }
+      expect((await renderLayout(spec, {'a': img}, 300)).width, 300);
     }
   });
 }
