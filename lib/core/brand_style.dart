@@ -8,6 +8,7 @@ class BrandStyle {
     this.display, {
     this.font = 'Montserrat',
     this.weight = 700,
+    this.width = 100,
     this.spacing = 0.08,
     this.upper = true,
     this.italic = false,
@@ -22,6 +23,9 @@ class BrandStyle {
   final String display;
   final String font;
   final double weight;
+
+  /// 字宽（可变字体的 wdth 轴，100 为正常，越大越宽）。
+  final double width;
 
   /// 字间距（字号的倍数）。
   final double spacing;
@@ -44,8 +48,10 @@ class BrandStyle {
 
 /// 相机 / 镜头品牌。
 const cameraBrands = <BrandStyle>[
-  BrandStyle('sony', 'Sony', weight: 800, spacing: 0.12),
-  BrandStyle('hasselblad', 'Hasselblad', font: 'Montserrat', weight: 500, spacing: 0.22),
+  // Sony 字标是宽体、低对比的衬线字：用 Roboto Serif 加宽加粗近似。
+  BrandStyle('sony', 'Sony', font: 'RobotoSerif', weight: 720, width: 150, spacing: 0.1),
+  // Hasselblad 字标是宽体、字距很大的无衬线大写：用 Archivo 加宽近似。
+  BrandStyle('hasselblad', 'Hasselblad', font: 'Archivo', weight: 520, width: 125, spacing: 0.3),
   BrandStyle('leica', 'Leica', font: 'Oswald', weight: 600, upper: false, spacing: 0.02, color: Color(0xFFE20612)),
   BrandStyle('fujifilm', 'Fujifilm', weight: 800, spacing: 0.04, aliases: ['fuji']),
   BrandStyle('nikon', 'Nikon', weight: 800, italic: true, spacing: 0.02),

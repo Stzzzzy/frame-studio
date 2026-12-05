@@ -187,12 +187,19 @@ class _ShotInfoPanelState extends State<ShotInfoPanel> {
             ]),
             const SizedBox(height: 8),
           ],
-          Text('内置胶卷', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 4),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final e in ShotPresetStore.builtIn.entries)
-              ActionChip(label: Text(e.key), onPressed: () => _apply(e.value)),
-          ]),
+          for (final g in ShotPresetStore.builtInByGroup.entries)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              dense: true,
+              initiallyExpanded: g.key == 'C41 彩色负片',
+              title: Text('内置胶卷 · ${g.key}', style: Theme.of(context).textTheme.bodySmall),
+              children: [
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final e in g.value.entries) ActionChip(label: Text(e.key), onPressed: () => _apply(e.value)),
+                ]),
+                const SizedBox(height: 8),
+              ],
+            ),
           _section('参数内容',
               trailing: TextButton(onPressed: widget.onApplyToAll, child: const Text('应用到全部选用照片'))),
           for (final e in _hints.entries)

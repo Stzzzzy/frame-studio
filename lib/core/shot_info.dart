@@ -124,14 +124,59 @@ class ShotPresetStore {
   static const _key = 'shot_presets_v1';
 
   /// 内置几款常见胶卷，用户可在此基础上保存自己的组合。
-  static const builtIn = <String, ShotInfo>{
-    'Kodak Portra 400': ShotInfo(film: 'Kodak Portra 400', iso: '400'),
-    'Kodak Gold 200': ShotInfo(film: 'Kodak Gold 200', iso: '200'),
-    'Kodak Ektar 100': ShotInfo(film: 'Kodak Ektar 100', iso: '100'),
-    'Fujifilm C200': ShotInfo(film: 'Fujifilm C200', iso: '200'),
-    'Ilford HP5 Plus 400': ShotInfo(film: 'Ilford HP5 Plus 400', iso: '400'),
-    'CineStill 800T': ShotInfo(film: 'CineStill 800T', iso: '800'),
+  /// 内置胶卷，按类型分组。“停产”为经典型号，方便给老片子标注。
+  static const builtInGroups = <String, List<String>>{
+    'C41 彩色负片': [
+      'Kodak Portra 160:160',
+      'Kodak Portra 400:400',
+      'Kodak Portra 800:800',
+      'Kodak Ektar 100:100',
+      'Kodak Gold 200:200',
+      'Kodak UltraMax 400:400',
+      'Kodak ColorPlus 200:200',
+      'Fujifilm C200:200',
+      'Fujifilm Superia X-TRA 400:400',
+      'Fujifilm Pro 400H（停产）:400',
+      'CineStill 800T:800',
+      'CineStill 400D:400',
+    ],
+    'E6 反转片': [
+      'Fujifilm Velvia 50:50',
+      'Fujifilm Velvia 100:100',
+      'Fujifilm Provia 100F:100',
+      'Kodak Ektachrome E100:100',
+      'Fujifilm Astia 100F（停产）:100',
+      'Fujifilm Velvia 100F（停产）:100',
+      'Fujifilm Provia 400X（停产）:400',
+      'Fujifilm Sensia 100（停产）:100',
+      'Kodak Ektachrome E100G（停产）:100',
+      'Kodak Ektachrome E100VS（停产）:100',
+      'Kodak Elite Chrome 100（停产）:100',
+    ],
+    '黑白': [
+      'Ilford HP5 Plus 400:400',
+      'Ilford FP4 Plus 125:125',
+      'Ilford Delta 3200:3200',
+      'Kodak Tri-X 400:400',
+      'Kodak T-Max 100:100',
+      'Kodak T-Max 400:400',
+      'Fujifilm Acros 100 II:100',
+    ],
   };
+
+  /// 分组展开成 名称 → 参数；名称里的“（停产）”不印到照片上。
+  static Map<String, Map<String, ShotInfo>> get builtInByGroup => {
+        for (final g in builtInGroups.entries)
+          g.key: {
+            for (final item in g.value)
+              item.split(':').first: ShotInfo(
+                film: item.split(':').first.replaceAll('（停产）', ''),
+                iso: item.split(':').last,
+              ),
+          },
+      };
+
+  static Map<String, ShotInfo> get builtIn => {for (final g in builtInByGroup.values) ...g};
 
   Future<Map<String, ShotInfo>> load() async {
     final prefs = await SharedPreferences.getInstance();

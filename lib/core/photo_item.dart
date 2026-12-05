@@ -4,10 +4,27 @@ import 'shot_info.dart';
 
 /// 候选区里的一张照片。每张有自己的拍摄参数和“是否印参数”开关。
 class PhotoItem {
-  PhotoItem({required this.path, required this.image, required this.thumb, this.info = const ShotInfo(), this.hasExif = false});
+  PhotoItem({
+    required this.path,
+    required this.image,
+    required this.thumb,
+    this.info = const ShotInfo(),
+    this.hasExif = false,
+    int? origWidth,
+    int? origHeight,
+  })  : origWidth = origWidth ?? image.width,
+        origHeight = origHeight ?? image.height;
+
+  /// 原图真实尺寸。超大图的 [image] 是缩小版预览，切图导出时会回到原文件按原尺寸切。
+  final int origWidth, origHeight;
+
+  bool get downscaled => origWidth != image.width;
+
+  /// 是否是磁盘上的原文件（切图/裁切产生的图片只在内存里）。
+  bool get isFile => !path.startsWith('memory/');
 
   final String path;
-  /// 原图（原始像素，用于导出）。
+  /// 原图像素（超大图为缩小版，见 [downscaled]）。
   final ui.Image image;
 
   /// 缩略图（候选区显示用）。

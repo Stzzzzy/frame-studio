@@ -189,7 +189,7 @@ class _Line {
 }
 
 TextPainter _text(String text, double size, Color color,
-    {String? font, double weight = 400, double spacing = 0.02, bool italic = false}) {
+    {String? font, double weight = 400, double width = 100, double spacing = 0.02, bool italic = false}) {
   return TextPainter(
     text: TextSpan(
       text: text,
@@ -199,7 +199,7 @@ TextPainter _text(String text, double size, Color color,
         height: 1.15,
         fontFamily: font,
         fontWeight: weight >= 600 ? FontWeight.w700 : FontWeight.w400,
-        fontVariations: [ui.FontVariation('wght', weight)],
+        fontVariations: [ui.FontVariation('wght', weight), if (width != 100) ui.FontVariation('wdth', width)],
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
         letterSpacing: size * spacing,
       ),
@@ -222,7 +222,7 @@ List<_Seg> _brandSegs(String text, List<BrandStyle> brands, double size, Color c
       segs.add(_Seg.image(logo, size * 1.15));
     } else {
       segs.add(_Seg.text(_text(b.text, size, b.color ?? color,
-          font: b.font, weight: b.weight, spacing: b.spacing, italic: b.italic)));
+          font: b.font, weight: b.weight, width: b.width, spacing: b.spacing, italic: b.italic)));
     }
   }
   if (sp.rest.isNotEmpty) {

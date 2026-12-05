@@ -14,6 +14,7 @@ dependencies:
   shared_preferences: ^2.3.0
   desktop_drop: ^0.8.4
   path_provider: ^2.1.0
+  image: ^4.3.0
 
 dev_dependencies:
   flutter_test:
@@ -30,6 +31,12 @@ flutter:
     - family: Montserrat
       fonts:
         - asset: assets/fonts/Montserrat.ttf
+    - family: RobotoSerif
+      fonts:
+        - asset: assets/fonts/RobotoSerif.ttf
+    - family: Archivo
+      fonts:
+        - asset: assets/fonts/Archivo.ttf
     - family: SpaceMono
       fonts:
         - asset: assets/fonts/SpaceMono-Regular.ttf

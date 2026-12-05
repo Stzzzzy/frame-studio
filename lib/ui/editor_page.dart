@@ -14,6 +14,7 @@ import '../core/collage_templates.dart';
 import '../core/exif_caption.dart';
 import '../core/layout_spec.dart';
 import '../core/logo_store.dart';
+import '../core/big_image.dart';
 import '../core/brand_style.dart';
 import '../core/photo_item.dart';
 import '../core/renderer.dart';
@@ -303,9 +304,31 @@ class _EditorPageState extends State<EditorPage> {
           exif = null; // 读不到 EXIF 不影响导入
         }
         // 原图按原始像素解码，不做缩小。
-        final image = (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
+        final size = await encodedSize(bytes);
+        final big = needsPreviewDownscale(size.width, size.height);
+        // 普通图按原始像素解码；超大长图（超过显卡上限）用长边 8192 的缩小版预览，切图导出时再回到原文件按全分辨率切。
+        final image = (await (await ui.instantiateImageCodec(
+          bytes,
+          targetWidth: big && size.width >= size.height ? kPreviewSide : null,
+          targetHeight: big && size.height > size.width ? kPreviewSide : null,
+        ))
+                .getNextFrame())
+            .image;
         final thumb = (await (await ui.instantiateImageCodec(bytes, targetWidth: 240)).getNextFrame()).image;
-        final item = PhotoItem(path: path, image: image, thumb: thumb, info: exif ?? const ShotInfo(), hasExif: exif != null);
+        final origLong = math.max(size.width, size.height), decLong = math.max(image.width, image.height);
+        final k = big ? origLong / decLong : 1.0;
+        final item = PhotoItem(
+          path: path,
+          image: image,
+          thumb: thumb,
+          info: exif ?? const ShotInfo(),
+          hasExif: exif != null,
+          origWidth: (image.width * k).round(),
+          origHeight: (image.height * k).round(),
+        );
+        if (big) {
+          _toast('${item.name} 是 ${item.origWidth}×${item.origHeight} 的超大图：预览用缩小版；切图会按原图全分辨率导出，印框/拼图受显卡限制最长边 $kMaxGpuSide。');
+        }
         // 没有 EXIF 的（胶片扫描件）默认沿用上一张手动填写的机身/镜头/胶卷。
         if (exif == null && _current != null && !_current!.hasExif) {
           final c = _current!.info;
@@ -370,13 +393,28 @@ class _EditorPageState extends State<EditorPage> {
     try {
       if (_mode == EditorMode.split) {
         final p = _current!;
-        final tiles = await splitImage(p.image, _splitGrid.$1, _splitGrid.$2,
-            cellW: _splitCell.$1, cellH: _splitCell.$2, focus: _splitFocus, zoom: _splitZoom);
-        for (var i = 0; i < tiles.length; i++) {
-          // 按朋友圈顺序编号：从左到右、从上到下。
-          await _savePng(tiles[i], _uniquePath(dir, '${p.baseName}_${(i + 1).toString().padLeft(2, '0')}'));
+        final tile = _tileSize(p);
+        final n = _splitGrid.$1 * _splitGrid.$2;
+        // 按朋友圈顺序编号：从左到右、从上到下。
+        final names = [for (var i = 0; i < n; i++) '${p.baseName}_${(i + 1).toString().padLeft(2, '0')}'];
+        if (_useCpuSplit(p)) {
+          // 超大图：后台线程按原文件全分辨率切，不受显卡尺寸限制。
+          _toast('正在按原图全分辨率切图（${p.origWidth}×${p.origHeight}），大图需要一些时间…');
+          final paths = <String>[];
+          for (final name in names) {
+            final path = _uniquePath(dir, name);
+            paths.add(path);
+            File(path).createSync(); // 先占位，避免重名
+          }
+          await splitFileCpu(_splitTask(p, outPaths: paths));
+        } else {
+          final tiles = await splitImage(p.image, _splitGrid.$1, _splitGrid.$2,
+              cellW: _splitCell.$1, cellH: _splitCell.$2, focus: _splitFocus, zoom: _splitZoom);
+          for (var i = 0; i < tiles.length; i++) {
+            await _savePng(tiles[i], _uniquePath(dir, names[i]));
+          }
         }
-        _toast('已导出 ${tiles.length} 张（每张 ${tiles.first.width}×${tiles.first.height}）到 $dir');
+        _toast('已导出 $n 张（每张 ${tile.width}×${tile.height}）到 $dir');
       } else if (_mode == EditorMode.frame) {
         // 印框：每张勾选的照片各自加框导出（批量）。
         final list = _selected;
@@ -398,13 +436,56 @@ class _EditorPageState extends State<EditorPage> {
     }
   }
 
+  /// 切出来每块的像素尺寸（按原图）。
+  ({int width, int height}) _tileSize(PhotoItem p) {
+    final crop = cropRectFor(Size(p.origWidth.toDouble(), p.origHeight.toDouble()),
+        _splitGrid.$1 * _splitCell.$1 / (_splitGrid.$2 * _splitCell.$2), _splitFocus, _splitZoom);
+    return (width: (crop.width / _splitGrid.$1).round(), height: (crop.height / _splitGrid.$2).round());
+  }
+
+  /// 超大图（预览是缩小版）或切出的块超过显卡上限时，用 CPU 按原文件切。
+  bool _useCpuSplit(PhotoItem p) {
+    if (!p.isFile || !cpuSplitSupported(p.path)) return false;
+    final t = _tileSize(p);
+    return p.downscaled || t.width > kMaxGpuSide || t.height > kMaxGpuSide;
+  }
+
+  SplitTask _splitTask(PhotoItem p, {List<String>? outPaths}) => SplitTask(
+        path: p.path,
+        cols: _splitGrid.$1,
+        rows: _splitGrid.$2,
+        cellW: _splitCell.$1,
+        cellH: _splitCell.$2,
+        focusX: _splitFocus.dx,
+        focusY: _splitFocus.dy,
+        zoom: _splitZoom,
+        outPaths: outPaths,
+      );
+
   /// 裁切/切图结果直接放进候选区，可再用来拼图或加框，不用导出再导入。
   Future<void> _splitToTray() async {
     final src = _current!;
     setState(() => _busy = true);
     try {
-      final tiles = await splitImage(src.image, _splitGrid.$1, _splitGrid.$2,
-          cellW: _splitCell.$1, cellH: _splitCell.$2, focus: _splitFocus, zoom: _splitZoom);
+      final List<ui.Image> tiles;
+      if (_useCpuSplit(src)) {
+        final pngs = await splitFileCpu(_splitTask(src));
+        tiles = [];
+        for (final b in pngs) {
+          final sz = await encodedSize(b);
+          final big = needsPreviewDownscale(sz.width, sz.height);
+          tiles.add((await (await ui.instantiateImageCodec(
+            b,
+            targetWidth: big && sz.width >= sz.height ? kPreviewSide : null,
+            targetHeight: big && sz.height > sz.width ? kPreviewSide : null,
+          ))
+                  .getNextFrame())
+              .image);
+        }
+      } else {
+        tiles = await splitImage(src.image, _splitGrid.$1, _splitGrid.$2,
+            cellW: _splitCell.$1, cellH: _splitCell.$2, focus: _splitFocus, zoom: _splitZoom);
+      }
       final insertAt = _photos.indexOf(src) + 1;
       final added = <PhotoItem>[];
       for (var i = 0; i < tiles.length; i++) {
@@ -469,7 +550,10 @@ class _EditorPageState extends State<EditorPage> {
                       child: Text(b.text,
                           style: TextStyle(
                               fontFamily: b.font,
-                              fontVariations: [ui.FontVariation('wght', b.weight)],
+                              fontVariations: [
+                                ui.FontVariation('wght', b.weight),
+                                if (b.width != 100) ui.FontVariation('wdth', b.width),
+                              ],
                               fontStyle: b.italic ? FontStyle.italic : FontStyle.normal,
                               letterSpacing: 13 * b.spacing,
                               fontSize: 13,
@@ -1095,9 +1179,10 @@ class _EditorPageState extends State<EditorPage> {
     final img = _current?.image;
     String tileInfo = '';
     if (img != null) {
-      final crop = cropRectFor(Size(img.width.toDouble(), img.height.toDouble()),
-          _splitGrid.$1 * _splitCell.$1 / (_splitGrid.$2 * _splitCell.$2), _splitFocus, _splitZoom);
-      tileInfo = '每张 ${(crop.width / _splitGrid.$1).round()}×${(crop.height / _splitGrid.$2).round()} 像素（直接取原图像素）';
+      final p = _current!;
+      final t = _tileSize(p);
+      tileInfo = '原图 ${p.origWidth}×${p.origHeight}，每张 ${t.width}×${t.height} 像素（直接取原图像素）'
+          '${_useCpuSplit(p) ? '\n超大图：导出时在后台按原文件全分辨率切' : ''}';
     }
     return ListView(
       padding: const EdgeInsets.all(16),
