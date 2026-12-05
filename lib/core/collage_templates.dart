@@ -47,6 +47,7 @@ const collageTemplates = <CollageTemplate>[
   CollageTemplate('两张 XPan 纵向', 1, 2, 65, 24, category: 'XPan 宽幅'),
   CollageTemplate('三张 XPan 纵向', 1, 3, 65, 24, category: 'XPan 宽幅'),
   CollageTemplate('四张 XPan 纵向', 1, 4, 65, 24, category: 'XPan 宽幅'),
+  CollageTemplate('五张 XPan 纵向', 1, 5, 65, 24, category: 'XPan 宽幅'),
   CollageTemplate('四宫格 1:1', 2, 2, 1, 1, category: '宫格'),
   CollageTemplate('九宫格 1:1', 3, 3, 1, 1, category: '宫格'),
   CollageTemplate('两张 3:4 左右', 2, 1, 3, 4, category: '并排'),
@@ -73,6 +74,7 @@ class CollageRecipe {
 /// - 3:4 画布：3 条（0.90）宽度占满上下留白较多；4 条（0.68）高度占满左右留白，两种都推荐。
 /// - 4:5 画布：3 条最合适。
 const collageRecipes = <CollageRecipe>[
+  CollageRecipe('5 张 XPan → 小红书全屏 9:16', '五张 XPan 纵向', '小红书', '全屏图 9:16', note: '几乎正好铺满，左右少量留白'),
   CollageRecipe('4 张 XPan → 小红书全屏 9:16', '四张 XPan 纵向', '小红书', '全屏图 9:16', note: '宽度占满，上下留白'),
   CollageRecipe('3 张 XPan → 小红书 3:4', '三张 XPan 纵向', '小红书', '笔记竖图 3:4', note: '宽度占满，上下留白'),
   CollageRecipe('4 张 XPan → 小红书 3:4', '四张 XPan 纵向', '小红书', '笔记竖图 3:4', note: '高度占满，左右留白'),

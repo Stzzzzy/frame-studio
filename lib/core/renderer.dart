@@ -5,9 +5,20 @@ import 'package:flutter/painting.dart';
 
 import 'brand_style.dart';
 import 'layout_spec.dart';
+import 'shot_info.dart';
 
 /// 两行文字区域的高度（像素）。
-double _textBlockH(Size size, LayoutSpec spec) => size.shortestSide * 0.08 * spec.textScale;
+double _textBlockH(Size size, LayoutSpec spec) {
+  // 行数多时文字带相应加高（左右两侧排版时按较多的那一侧算）。
+  final info = spec.info;
+  var n = 2;
+  if (info != null) {
+    final filled = spec.captionLines.where((l) => l.any((k) => info.value(k, spec.fields).isNotEmpty)).length;
+    n = spec.effectiveAlign == CaptionAlign.split ? (filled + 1) ~/ 2 : filled;
+  }
+  final rowsFactor = n <= 2 ? 1.0 : 1 + 0.42 * (n - 2);
+  return size.shortestSide * 0.08 * spec.textScale * rowsFactor;
+}
 
 /// 印框尺寸（像素）。有文字时底边按字号加高。
 ({double side, double top, double bottom}) _frameMetrics(Size size, LayoutSpec spec) {
@@ -80,8 +91,12 @@ int nativeExportWidth(LayoutSpec spec, Map<String, ui.Image> images, {int maxSid
     if (img == null) continue;
     final src = Size(img.width.toDouble(), img.height.toDouble());
     final fitted = applyBoxFit(spec.fitMode == FitMode.crop ? BoxFit.cover : BoxFit.contain, src, rects[i].size);
-    final dstW = fitted.destination.width * spec.slots[i].scale;
-    if (dstW > 0) scale = math.max(scale, fitted.source.width / dstW);
+    final z = spec.slots[i].scale;
+    final crop = spec.fitMode == FitMode.crop;
+    // 裁切模式下放大 = 取原图更小的一块，导出宽度按这块的像素算（不会凭空放大）。
+    final srcW = crop ? fitted.source.width / math.max(1.0, z) : fitted.source.width;
+    final dstW = crop ? fitted.destination.width : fitted.destination.width * z;
+    if (dstW > 0) scale = math.max(scale, srcW / dstW);
   }
   var width = w0 * scale;
   final height = width / spec.aspect;
@@ -315,39 +330,75 @@ void _paintText(Canvas canvas, Size size, LayoutSpec spec, Map<String, ui.Image>
         right, bottomEdge - (spec.frame == FrameStyle.exifBar || spec.frame == FrameStyle.none ? 0 : f.side * 0.3));
   }
 
-  final camera = info.value('camera', fields);
-  final lens = info.value('lens', fields);
   final film = info.value('film', fields);
-  final date = info.value('date', fields);
-  final params = info.paramLine(fields);
+  final lineKeys = {for (final l in spec.captionLines) ...l};
 
-  List<_Seg> filmSegs(double sz) => _brandSegs(film, filmBrands, sz, color, images, film: true);
   // 胶片照片的日期用橙色等宽字体，像胶片机的日期印。
-  _Seg? dateSeg(double sz) => date.isEmpty
+  _Seg? dateSeg(String date, double sz) => date.isEmpty
       ? null
-      : _Seg.text(_text(date, sz * 0.95, film.isNotEmpty ? const Color(0xFFF08A24) : sub, font: 'SpaceMono', weight: 700, spacing: 0.04));
-  _Seg? paramSeg(double sz, Color c, {double weight = 600}) =>
-      params.isEmpty ? null : _Seg.text(_text(params, sz, c, font: font, weight: weight));
+      : _Seg.text(_text(date, sz * 0.95, film.isNotEmpty ? const Color(0xFFF08A24) : sub,
+          font: 'SpaceMono', weight: 700, spacing: 0.04));
 
+  /// 一行：按用户排好的字段顺序拼起来；相邻的焦距/光圈/快门/ISO 合成一段“35mm f/8 1/125s ISO400”。
+  List<_Seg> rowSegs(List<String> keys, bool bigRow) {
+    final sz = bigRow ? big : small;
+    final c = bigRow ? color : sub;
+    final segs = <_Seg>[];
+    final pending = <String>{};
+    void flushParams() {
+      if (pending.isEmpty) return;
+      final p = info.paramLine({...pending, if (lineKeys.contains('film')) 'film'});
+      if (p.isNotEmpty) segs.add(_Seg.text(_text(p, sz, c, font: font, weight: bigRow ? 600 : 500)));
+      pending.clear();
+    }
+
+    for (final k in keys) {
+      if (ShotInfo.paramKeys.contains(k)) {
+        pending.add(k);
+        continue;
+      }
+      flushParams();
+      final v = info.value(k, fields);
+      if (v.isEmpty) continue;
+      switch (k) {
+        case 'camera':
+          segs.addAll(_brandSegs(v, cameraBrands, sz, color, images, restWeight: bigRow ? 600 : 500, restFont: font));
+        case 'film':
+          segs.addAll(_brandSegs(v, filmBrands, sz, color, images, film: true));
+        case 'date':
+          segs.add(dateSeg(v, sz)!);
+        default: // 镜头
+          final first = segs.isEmpty;
+          segs.add(_Seg.text(_text(v, first ? sz : sz * 0.85, first ? c : sub, font: font, weight: 500)));
+      }
+    }
+    flushParams();
+    return segs;
+  }
+
+  /// 一列：第一行大字，其余小字。
+  List<_Line> column(List<List<String>> rows) {
+    final out = <_Line>[];
+    for (final r in rows) {
+      final segs = rowSegs(r, out.isEmpty);
+      if (segs.isNotEmpty) out.add(_Line(segs, out.isEmpty ? segGap : segGap * 1.3));
+    }
+    return out;
+  }
+
+  final rows = spec.captionLines.where((l) => l.isNotEmpty).toList();
   final align = spec.effectiveAlign;
   if (align == CaptionAlign.split) {
-    final leftLines = [
-      _Line(_brandSegs(camera, cameraBrands, big, color, images, restWeight: 600, restFont: font), segGap),
-      _Line(lens.isEmpty ? [] : [_Seg.text(_text(lens, small, sub, font: font, weight: 500))], segGap),
-    ];
-    final rightLines = [
-      _Line([?paramSeg(big, color)], segGap),
-      _Line([...filmSegs(small), ?dateSeg(small)], segGap),
-    ];
-    final lh = _linesHeight(leftLines, lineGap), rh = _linesHeight(rightLines, lineGap);
-    if (lh == 0 || rh == 0) {
+    // 左右两侧：前一半行在左，后一半在右，中间一条分隔线。
+    final k = (rows.length + 1) ~/ 2;
+    final leftLines = column(rows.sublist(0, k));
+    final rightLines = column(rows.sublist(k));
+    if (leftLines.isEmpty || rightLines.isEmpty) {
       // 只有一侧有内容（例如胶片只填了胶卷），放左侧并用大字。
-      final only = lh == 0
-          ? [_Line([?paramSeg(big, color)], segGap), _Line([...filmSegs(params.isEmpty ? big : small), ?dateSeg(small)], segGap)]
-          : leftLines;
-      _paintLines(canvas, only, area, CaptionAlign.left, lineGap);
+      _paintLines(canvas, column(rows), area, CaptionAlign.left, lineGap);
       return;
     }
+    final rh = _linesHeight(rightLines, lineGap);
     _paintLines(canvas, leftLines, area, CaptionAlign.left, lineGap);
     final rw = _linesWidth(rightLines);
     final rArea = Rect.fromLTRB(area.right - rw, area.top, area.right, area.bottom);
@@ -363,14 +414,7 @@ void _paintText(Canvas canvas, Size size, LayoutSpec spec, Map<String, ui.Image>
     return;
   }
 
-  // 两行：品牌机身 · 镜头 / 胶卷 参数 日期
-  final line1 = _Line([
-    ..._brandSegs(camera, cameraBrands, big, color, images, restWeight: 600, restFont: font),
-    if (lens.isNotEmpty) _Seg.text(_text(lens, big * 0.8, sub, font: font, weight: 500)),
-  ], segGap);
-  final film2 = filmSegs(line1.isEmpty ? big : small);
-  final line2 = _Line([...film2, ?paramSeg(small, sub, weight: 500), ?dateSeg(small)], segGap * 1.4);
-  _paintLines(canvas, [line1, line2], area, align, lineGap);
+  _paintLines(canvas, column(rows), area, align, lineGap);
 }
 
 void _paintImage(Canvas canvas, Rect r, ui.Image img, LayoutSpec spec, Slot slot, [double radius = 0]) {
@@ -378,8 +422,11 @@ void _paintImage(Canvas canvas, Rect r, ui.Image img, LayoutSpec spec, Slot slot
   final fit = spec.fitMode == FitMode.crop ? BoxFit.cover : BoxFit.contain;
   final fitted = applyBoxFit(fit, src, r.size);
   // 裁切时按 focus 决定显示照片的哪一部分（可在预览里拖动调整）。
-  final srcRect = Alignment(slot.focus.dx, slot.focus.dy).inscribe(fitted.source, Offset.zero & src);
-  final dst = Alignment.center.inscribe(fitted.destination * slot.scale, r).shift(slot.offset);
+  final crop = spec.fitMode == FitMode.crop;
+  // 裁切模式下的缩放：取原图中更小的一块铺满格子（focus 决定取哪里）。
+  final z = crop ? math.max(1.0, slot.scale) : 1.0;
+  final srcRect = Alignment(slot.focus.dx, slot.focus.dy).inscribe(fitted.source / z, Offset.zero & src);
+  final dst = Alignment.center.inscribe(fitted.destination * (crop ? 1.0 : slot.scale), r).shift(slot.offset);
 
   canvas.save();
   if (radius > 0) {

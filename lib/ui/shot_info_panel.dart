@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/shot_info.dart';
+import 'caption_lines_editor.dart';
 
 /// 拍摄参数面板（作用于当前选中的照片）：
 /// - 开关：这张照片是否印参数
@@ -15,8 +16,9 @@ class ShotInfoPanel extends StatefulWidget {
     required this.onChanged,
     required this.printInfo,
     required this.onPrintChanged,
-    required this.fields,
-    required this.onFieldsChanged,
+    required this.lines,
+    required this.onLinesChanged,
+    this.styleControls,
     required this.onApplyToAll,
     this.hasExif = false,
   });
@@ -27,8 +29,11 @@ class ShotInfoPanel extends StatefulWidget {
   final ValueChanged<ShotInfo> onChanged;
   final bool printInfo;
   final ValueChanged<bool> onPrintChanged;
-  final Set<String> fields;
-  final ValueChanged<Set<String>> onFieldsChanged;
+  final List<List<String>> lines;
+  final ValueChanged<List<List<String>>> onLinesChanged;
+
+  /// 文字样式（字体、大小、颜色、位置…）：只在印参数时显示。
+  final Widget? styleControls;
   final VoidCallback onApplyToAll;
   final bool hasExif;
 
@@ -140,7 +145,7 @@ class _ShotInfoPanelState extends State<ShotInfoPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _section('拍摄参数', help: '印在拍立得、参数栏、模糊卡片三种印框上。数码照片自动读取 EXIF，胶片照片在下面手动填写或套用预设。'),
+        _section('拍摄参数', help: '数码照片自动读取 EXIF，胶片照片在下面手动填写或套用预设。关掉开关时，文字相关的设置都会收起来。'),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
@@ -150,20 +155,18 @@ class _ShotInfoPanelState extends State<ShotInfoPanel> {
           onChanged: widget.onPrintChanged,
         ),
         if (on) ...[
-          Text('显示哪些字段', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 4),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final e in ShotInfo.fieldLabels.entries)
-              FilterChip(
-                label: Text(e.value),
-                selected: widget.fields.contains(e.key),
-                onSelected: (v) {
-                  final f = {...widget.fields};
-                  v ? f.add(e.key) : f.remove(e.key);
-                  widget.onFieldsChanged(f);
-                },
-              ),
-          ]),
+          _section('排版：每行显示什么',
+              help: '拖动字段可以换行、调整前后顺序；点字段弹出菜单；× 不显示。\n“左右两侧”位置时，前一半的行在左边，后一半在右边。\n相邻的焦距、光圈、快门、ISO 会合成一段，如 35mm f/8 1/125s ISO400。'),
+          CaptionLinesEditor(lines: widget.lines, onChanged: widget.onLinesChanged),
+          if (widget.styleControls != null)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              initiallyExpanded: true,
+              title: Text('文字样式', style: Theme.of(context).textTheme.titleSmall),
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [widget.styleControls!],
+            ),
           _section('预设',
               help: '点一下套用到当前照片。内置常见胶卷；“我的预设”是你保存的机身/镜头/胶卷组合，点 × 删除。',
               trailing: TextButton.icon(

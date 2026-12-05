@@ -85,7 +85,11 @@ class LayoutSpec {
     this.captionPlace = CaptionPlace.below,
     this.textColor,
     this.textFont = 'Inter',
+    this.captionLines = ShotInfo.defaultLines,
   });
+
+  /// 文字排版：每行放哪些字段（顺序即显示顺序）。
+  final List<List<String>> captionLines;
 
   /// 无框时文字位置。
   final CaptionPlace captionPlace;
@@ -152,6 +156,7 @@ class LayoutSpec {
         captionPlace: captionPlace,
         textColor: textColor,
         textFont: textFont,
+        captionLines: captionLines,
       );
 
   /// 生成 cols×rows 的网格拼图槽位。

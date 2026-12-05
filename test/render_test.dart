@@ -111,4 +111,39 @@ void main() {
       expect((await renderLayout(spec, {'a': img}, 300)).width, 300);
     }
   });
+
+  test('拍摄参数可以自定义分行；行数多时文字带变高', () async {
+    final img = await _solid(300, 200);
+    const info = ShotInfo(camera: 'SONY ILCE-7CM2', lens: 'FE 35mm F1.8', aperture: '8', shutter: '1/125', iso: '100', date: '2026.12.05');
+    LayoutSpec spec(List<List<String>> lines, CaptionAlign a) => LayoutSpec(
+          aspect: 1,
+          slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: 'a')],
+          frame: FrameStyle.polaroid,
+          info: info,
+          fields: {for (final l in lines) ...l},
+          captionLines: lines,
+          captionAlign: a,
+        );
+    final two = spec([['camera', 'lens'], ['aperture', 'shutter', 'iso', 'date']], CaptionAlign.center);
+    final four = spec(ShotInfo.defaultLines, CaptionAlign.center);
+    expect(contentRect(const Size(1000, 1000), four).height, lessThan(contentRect(const Size(1000, 1000), two).height));
+    for (final a in CaptionAlign.values) {
+      for (final lines in [ShotInfo.defaultLines, [['date', 'camera'], ['iso', 'lens', 'aperture']], [['lens']]]) {
+        expect((await renderLayout(spec(lines, a), {'a': img}, 300)).width, 300);
+      }
+    }
+  });
+
+  test('格子里放大照片：导出宽度不会因为放大而凭空变大', () async {
+    final img = await _solid(3000, 2000);
+    LayoutSpec spec(double z) => LayoutSpec(
+          aspect: 1,
+          slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: 'a', scale: z, focus: const Offset(1, 0))],
+          fitMode: FitMode.crop,
+        );
+    final w1 = nativeExportWidth(spec(1), {'a': img});
+    final w3 = nativeExportWidth(spec(3), {'a': img});
+    expect(w3, lessThanOrEqualTo(w1));
+    expect((await renderLayout(spec(3), {'a': img}, 200)).width, 200);
+  });
 }

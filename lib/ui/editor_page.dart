@@ -64,6 +64,8 @@ class _EditorPageState extends State<EditorPage> {
   bool _dragOut = false; // 拖出画布：松手即从格子移除
   Offset _dragStartFocus = Offset.zero;
   final _focus = <String, Offset>{}; // 每张照片的裁切位置
+  final _zoom = <String, double>{}; // 每张照片在格子里的放大倍数（≥1）
+  double _zoomStart = 1;
   double _textScale = 1.0;
   CaptionAlign? _captionAlign;
   CollageKind _kind = CollageKind.template;
@@ -84,7 +86,8 @@ class _EditorPageState extends State<EditorPage> {
   Color _frameColor = const Color(0xFFFFFFFF);
   FitMode _fit = FitMode.crop;
   FillBackground _bg = FillBackground.solid;
-  Set<String> _fields = {...ShotInfo.allFields};
+  List<List<String>> _lines = ShotInfo.defaultLines;
+  Set<String> get _fields => {for (final l in _lines) ...l};
   PreviewBg _previewBg = PreviewBg.dark;
   String? _outDir;
   bool _busy = false;
@@ -117,7 +120,7 @@ class _EditorPageState extends State<EditorPage> {
   void initState() {
     super.initState();
     AppSettings.outputDir().then((d) => setState(() => _outDir = d));
-    AppSettings.fields().then((f) => setState(() => _fields = f));
+    AppSettings.captionLines().then((l) => setState(() => _lines = l));
     AppSettings.openAfterExport().then((v) => setState(() => _openAfterExport = v));
     LogoStore.loadAll().then((m) => setState(() => _logos = m)).catchError((_) {});
   }
@@ -131,7 +134,14 @@ class _EditorPageState extends State<EditorPage> {
       aspect: 1,
       // 原比例，或“完整放进”平台比例：照片保持自身比例居中，多出来的地方直接算作边框（只有一层边，不会框里再套一层留白）。
       contentAspect: (_aspect.isOriginal || _fit == FitMode.fill) && p != null ? p.image.width / p.image.height : null,
-      slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: p?.path, focus: _focus[p?.path] ?? Offset.zero)],
+      slots: [
+        Slot(
+          rect: const Rect.fromLTWH(0, 0, 1, 1),
+          imagePath: p?.path,
+          focus: _focus[p?.path] ?? Offset.zero,
+          scale: _fit == FitMode.crop ? _zoom[p?.path] ?? 1 : 1,
+        ),
+      ],
       fitMode: _fit,
       background: _bg,
       backgroundColor: _frameColor,
@@ -139,6 +149,7 @@ class _EditorPageState extends State<EditorPage> {
       frameWidth: _frameWidth,
       info: info,
       fields: _fields,
+      captionLines: _lines,
       textScale: _textScale,
       captionAlign: _captionAlign,
       captionPlace: _captionPlace,
@@ -190,6 +201,7 @@ class _EditorPageState extends State<EditorPage> {
             rect: slots[i].rect,
             imagePath: _slotPhotos[i]?.path,
             focus: _focus[_slotPhotos[i]?.path] ?? Offset.zero,
+            scale: _fit == FitMode.crop ? _zoom[_slotPhotos[i]?.path] ?? 1 : 1,
           ),
       ],
       fitMode: _fit,
@@ -270,12 +282,27 @@ class _EditorPageState extends State<EditorPage> {
     _dragStartFocus = _focus[p.path] ?? Offset.zero;
   }
 
-  void _panUpdate(Offset pos, Offset delta, List<Rect> rects, bool collage, Size box) {
+  /// 设置照片在格子里的放大倍数（1~8 倍，只在“裁切铺满”时有效）。
+  void _setZoom(PhotoItem p, double z) {
+    if (_fit != FitMode.crop) return;
+    setState(() => _zoom[p.path] = z.clamp(1.0, 8.0));
+  }
+
+  /// 鼠标滚轮：在格子上滚动缩放这张照片。
+  void _wheelZoom(Offset pos, double dy, List<Rect> rects, bool collage) {
+    final i = rects.indexWhere((r) => r.contains(pos));
+    if (i < 0) return;
+    final p = collage ? (i < _slotPhotos.length ? _slotPhotos[i] : null) : _current;
+    if (p == null) return;
+    _setZoom(p, (_zoom[p.path] ?? 1) * math.exp(-dy / 400));
+  }
+
+  void _panUpdate(Offset pos, Offset delta, List<Rect> rects, bool collage, Size box, {bool panOnly = false}) {
     final i = _dragSlot;
     if (i == null) return;
     final p = _photoInSlot(i, collage)!;
-    final over = collage ? rects.indexWhere((r) => r.contains(pos)) : i;
-    final out = collage && !(Offset.zero & box).inflate(16).contains(pos);
+    final over = panOnly ? i : (collage ? rects.indexWhere((r) => r.contains(pos)) : i);
+    final out = !panOnly && collage && !(Offset.zero & box).inflate(16).contains(pos);
     setState(() {
       _dragOut = out;
       if (out) {
@@ -293,7 +320,7 @@ class _EditorPageState extends State<EditorPage> {
       if (_fit != FitMode.crop) return;
       final r = rects[i];
       final w = p.image.width.toDouble(), h = p.image.height.toDouble();
-      final scale = math.max(r.width / w, r.height / h);
+      final scale = math.max(r.width / w, r.height / h) * (_zoom[p.path] ?? 1);
       final overX = w * scale - r.width, overY = h * scale - r.height;
       final f = _focus[p.path] ?? Offset.zero;
       // 往右拖 → 看到照片更左边的部分。
@@ -780,7 +807,19 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   void _toast(String s) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+    if (!mounted) return;
+    // 浮在预览区右下角（右侧设置栏左边）、候选区上方，不挡候选区；3 秒自动消失，也可以点 × 关掉。
+    final w = MediaQuery.sizeOf(context).width;
+    const boxW = 440.0;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(s, style: const TextStyle(fontSize: 13)),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+        showCloseIcon: true,
+        margin: EdgeInsets.only(left: w > boxW + 372 ? w - 340 - boxW - 16 : 16, right: w > boxW + 372 ? 356 : 16, bottom: 150),
+      ));
   }
 
   // ---------- 界面 ----------
@@ -1026,7 +1065,11 @@ class _EditorPageState extends State<EditorPage> {
                   _activeSlot = null;
                 });
               },
-              builder: (context, cand, _) => MouseRegion(
+              builder: (context, cand, _) => Listener(
+              onPointerSignal: (e) {
+                if (e is PointerScrollEvent) _wheelZoom(e.localPosition, e.scrollDelta.dy, rects, collage);
+              },
+              child: MouseRegion(
               cursor: _fit == FitMode.crop || collage ? SystemMouseCursors.grab : MouseCursor.defer,
               onHover: collage
                   ? (e) {
@@ -1036,10 +1079,22 @@ class _EditorPageState extends State<EditorPage> {
                   : null,
               onExit: collage ? (_) => setState(() => _hoverSlot = null) : null,
               child: GestureDetector(
-              onPanStart: (d) => _panStart(d.localPosition, rects, collage),
-              onPanUpdate: (d) => _panUpdate(d.localPosition, d.delta, rects, collage, box.biggest),
-              onPanEnd: (_) => _panEnd(),
-              onPanCancel: _panEnd,
+              // 单指 / 鼠标拖动：调整裁切位置或交换格子；双指捏合 / 触控板缩放：放大缩小格子里的照片。
+              onScaleStart: (d) {
+                _panStart(d.localFocalPoint, rects, collage);
+                final p = _dragSlot == null ? null : _photoInSlot(_dragSlot!, collage);
+                _zoomStart = p == null ? 1 : _zoom[p.path] ?? 1;
+              },
+              onScaleUpdate: (d) {
+                if (d.scale != 1.0 && _dragSlot != null) {
+                  final p = _photoInSlot(_dragSlot!, collage);
+                  if (p != null) _setZoom(p, _zoomStart * d.scale);
+                  _panUpdate(d.localFocalPoint, d.focalPointDelta, rects, collage, box.biggest, panOnly: true);
+                } else {
+                  _panUpdate(d.localFocalPoint, d.focalPointDelta, rects, collage, box.biggest);
+                }
+              },
+              onScaleEnd: (_) => _panEnd(),
               // 点一下格子：选中（再点候选区照片放进去，或按 Delete 拿掉）；再点一下取消。
               onTapUp: collage
                   ? (d) {
@@ -1047,11 +1102,11 @@ class _EditorPageState extends State<EditorPage> {
                       setState(() => _activeSlot = i < 0 || i == _activeSlot ? null : i);
                     }
                   : null,
-              // 右键 / 长按：从格子里拿掉。
+              // 右键 / 长按（iPhone）：从格子里拿掉。
               onSecondaryTapUp: collage
                   ? (d) => _removeFromSlot(rects.indexWhere((r) => r.contains(d.localPosition)))
                   : null,
-              onLongPressStart: collage
+              onLongPressStart: collage && Platform.isIOS
                   ? (d) => _removeFromSlot(rects.indexWhere((r) => r.contains(d.localPosition)))
                   : null,
               child: Stack(clipBehavior: Clip.none, children: [
@@ -1084,6 +1139,7 @@ class _EditorPageState extends State<EditorPage> {
                         ),
                       ),
               ]),
+            ),
             ),
             ),
             );
@@ -1200,7 +1256,7 @@ class _EditorPageState extends State<EditorPage> {
         child: Text(t, style: Theme.of(context).textTheme.titleSmall),
       );
 
-  /// 印框页：单张照片加框 + 拍摄参数。
+  /// 印框页：单张照片加框 + 拍摄参数。上面只放边框和比例，文字相关的设置都收在“拍摄参数”里。
   Widget _frameControls() {
     final cur = _current;
     return ListView(
@@ -1216,9 +1272,9 @@ class _EditorPageState extends State<EditorPage> {
           _frame = v;
           _captionAlign = null;
         },
-            help: '参数栏：底部一条信息栏，左边机身镜头、右边参数日期。\n拍立得：底边加厚，参数居中。\n模糊卡片：原图模糊做背景，照片带圆角阴影。'),
+            help: '参数栏：底部一条信息栏，左边机身镜头、右边参数日期。\n拍立得：底边加厚，参数居中。\n模糊卡片：原图模糊做背景，照片带圆角阴影。\n无框：也可以印参数（放照片下方或叠在照片上）。'),
         if (_frame != FrameStyle.blurCard &&
-            (_frame != FrameStyle.none || _captionPlace == CaptionPlace.below || (!_aspect.isOriginal && _fit == FitMode.fill)))
+            (_frame != FrameStyle.none || (!_aspect.isOriginal && _fit == FitMode.fill)))
           ColorField(
             label: _frame == FrameStyle.none ? '底色' : '边框颜色',
             value: _frameColor,
@@ -1228,54 +1284,11 @@ class _EditorPageState extends State<EditorPage> {
           _label('边框宽度'),
           Slider(value: _frameWidth, min: 0.01, max: 0.12, onChanged: (v) => setState(() => _frameWidth = v)),
         ],
-        if (_frame == FrameStyle.none)
-          _chips('拍摄参数放在', const [
-            (CaptionPlace.below, '照片下方'),
-            (CaptionPlace.overlayBottom, '叠在照片上（底部）'),
-            (CaptionPlace.overlayTop, '叠在照片上（顶部）'),
-          ], _captionPlace, (v) => _captionPlace = v,
-              help: '无框也能印参数：放在照片下方会加一条文字带；叠在照片上不改变照片尺寸，白字带阴影。\n是否印参数由下方“印拍摄参数”开关控制。'),
-        ...[
-          _label('文字大小'),
-          Slider(
-            value: _textScale,
-            min: 0.5,
-            max: 2.5,
-            divisions: 20,
-            label: '${(_textScale * 100).round()}%',
-            onChanged: (v) => setState(() => _textScale = v),
-          ),
-          _chips(
-            '文字位置',
-            [
-              if (_frame == FrameStyle.exifBar) (CaptionAlign.split, '左右两侧'),
-              (CaptionAlign.left, '靠左'),
-              (CaptionAlign.center, '居中'),
-              (CaptionAlign.right, '靠右'),
-            ],
-            _captionAlign ?? (_frame == FrameStyle.exifBar ? CaptionAlign.split : CaptionAlign.center),
-            (v) => _captionAlign = v,
-          ),
-          _chips('字体（镜头 / 型号 / 参数）', captionFonts, _textFont, (v) => _textFont = v),
-          ColorField(
-            label: '文字颜色',
-            value: _textColor,
-            allowAuto: true,
-            presets: const [Color(0xFFFFFFFF), Color(0xFF1E1E1E), Color(0xFF8A8A8A), Color(0xFFF08A24), Color(0xFFB8945A)],
-            onChanged: (v) => setState(() => _textColor = v),
-          ),
-          OutlinedButton.icon(
-            onPressed: _manageLogos,
-            icon: const Icon(Icons.branding_watermark_outlined),
-            label: const Text('品牌 Logo（机身 / 胶卷）'),
-          ),
-          const SizedBox(height: 14),
-        ],
         _ratioChips(),
         if (!_aspect.isOriginal) ...[
           _fitChips(),
           if (_fit == FitMode.crop)
-            Text('在预览上拖动照片可以调整裁切位置。', style: Theme.of(context).textTheme.bodySmall),
+            Text('在预览上拖动照片可以调整裁切位置，滚轮 / 双指缩放。', style: Theme.of(context).textTheme.bodySmall),
         ],
         Text('预览候选区里当前点中的照片；导出会把所有勾选的照片各自加框（共 ${_selected.length} 张）。',
             style: Theme.of(context).textTheme.bodySmall),
@@ -1290,11 +1303,12 @@ class _EditorPageState extends State<EditorPage> {
             onChanged: (v) => setState(() => cur.info = v),
             printInfo: cur.printInfo,
             onPrintChanged: (v) => setState(() => cur.printInfo = v),
-            fields: _fields,
-            onFieldsChanged: (f) {
-              setState(() => _fields = f);
-              AppSettings.setFields(f);
+            lines: _lines,
+            onLinesChanged: (l) {
+              setState(() => _lines = l);
+              AppSettings.setCaptionLines(l);
             },
+            styleControls: _captionStyleControls(),
             onApplyToAll: () => setState(() {
               for (final p in _selected) {
                 if (!identical(p, cur)) p.info = cur.info;
@@ -1305,6 +1319,57 @@ class _EditorPageState extends State<EditorPage> {
       ],
     );
   }
+
+  /// 文字样式：位置、大小、字体、颜色、品牌 Logo。
+  Widget _captionStyleControls() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (_frame == FrameStyle.none) ...[
+          _chips('参数放在', const [
+            (CaptionPlace.below, '照片下方'),
+            (CaptionPlace.overlayBottom, '叠在照片上（底部）'),
+            (CaptionPlace.overlayTop, '叠在照片上（顶部）'),
+          ], _captionPlace, (v) => _captionPlace = v,
+              help: '放在照片下方会加一条文字带；叠在照片上不改变照片尺寸，白字带阴影。'),
+          if (_captionPlace == CaptionPlace.below && _aspect.isOriginal)
+            ColorField(
+              label: '文字带底色',
+              value: _frameColor,
+              onChanged: (v) => setState(() => _frameColor = v ?? _frameColor),
+            ),
+        ],
+        _chips(
+          '对齐',
+          [
+            if (_frame == FrameStyle.exifBar || _frame == FrameStyle.none) (CaptionAlign.split, '左右两侧'),
+            (CaptionAlign.left, '靠左'),
+            (CaptionAlign.center, '居中'),
+            (CaptionAlign.right, '靠右'),
+          ],
+          _captionAlign ?? (_frame == FrameStyle.exifBar ? CaptionAlign.split : CaptionAlign.center),
+          (v) => _captionAlign = v,
+        ),
+        _label('文字大小'),
+        Slider(
+          value: _textScale,
+          min: 0.5,
+          max: 2.5,
+          divisions: 20,
+          label: '${(_textScale * 100).round()}%',
+          onChanged: (v) => setState(() => _textScale = v),
+        ),
+        _chips('字体（镜头 / 型号 / 参数）', captionFonts, _textFont, (v) => _textFont = v),
+        ColorField(
+          label: '文字颜色',
+          value: _textColor,
+          allowAuto: true,
+          presets: const [Color(0xFFFFFFFF), Color(0xFF1E1E1E), Color(0xFF8A8A8A), Color(0xFFF08A24), Color(0xFFB8945A)],
+          onChanged: (v) => setState(() => _textColor = v),
+        ),
+        OutlinedButton.icon(
+          onPressed: _manageLogos,
+          icon: const Icon(Icons.branding_watermark_outlined),
+          label: const Text('品牌 Logo（机身 / 胶卷）'),
+        ),
+      ]);
 
   Widget _numField(String label, num value, ValueChanged<num> onChanged, {bool integer = false}) => SizedBox(
         width: 72,
@@ -1454,7 +1519,7 @@ class _EditorPageState extends State<EditorPage> {
           '• 在候选区按顺序点照片，依次放进格子 1、2、3…，再点一次取出\n'
           '• 把候选区的照片拖到某个格子上放进去\n'
           '• 在画布上把一个格子拖到另一个格子上松手，两张交换\n'
-          '• 在格子里小范围拖动，调整这张照片的裁切位置（“裁切铺满”时）\n'
+          '• 在格子里小范围拖动，调整这张照片的裁切位置；鼠标滚轮 / 双指捏合放大缩小（“裁切铺满”时）\n'
           '• 拿掉格子里的照片：点格子右上角 ×、右键（iPhone 长按）、选中格子按 Delete，或把它拖出画布松手',
           style: Theme.of(context).textTheme.bodySmall,
         ),

@@ -60,6 +60,17 @@ class ShotInfo {
     'date': '日期',
   };
 
+  /// 合成“35mm f/8 1/125s ISO400”的那几个字段。
+  static const paramKeys = {'focalLength', 'aperture', 'shutter', 'iso'};
+
+  /// 默认排版：机身 / 镜头 / 参数 / 胶卷+日期，每个一行（左右两侧排版时前两行在左、后两行在右）。
+  static const defaultLines = <List<String>>[
+    ['camera'],
+    ['lens'],
+    ['focalLength', 'aperture', 'shutter', 'iso'],
+    ['film', 'date'],
+  ];
+
   static const allFields = {'camera', 'lens', 'film', 'focalLength', 'aperture', 'shutter', 'iso', 'date'};
 
   String value(String key, Set<String> fields) =>

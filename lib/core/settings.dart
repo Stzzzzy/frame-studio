@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'shot_info.dart';
@@ -18,6 +20,23 @@ class AppSettings {
 
   static Future<void> setOutputDir(String dir) async =>
       (await SharedPreferences.getInstance()).setString(_outDir, dir);
+
+  static const _lines = 'caption_lines_v1';
+
+  /// 拍摄参数排版：每行放哪些字段。
+  static Future<List<List<String>>> captionLines() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_lines);
+    if (raw == null) return ShotInfo.defaultLines;
+    try {
+      final v = (jsonDecode(raw) as List).map((l) => (l as List).cast<String>().toList()).toList();
+      return v.isEmpty ? ShotInfo.defaultLines : v;
+    } catch (_) {
+      return ShotInfo.defaultLines;
+    }
+  }
+
+  static Future<void> setCaptionLines(List<List<String>> v) async =>
+      (await SharedPreferences.getInstance()).setString(_lines, jsonEncode(v));
 
   static Future<Set<String>> fields() async {
     final list = (await SharedPreferences.getInstance()).getStringList(_fields);
