@@ -14,6 +14,7 @@ class PhotoTray extends StatelessWidget {
     required this.onReorder,
     required this.onAdd,
     this.dragging = false,
+    this.badgeOf,
   });
 
   final List<PhotoItem> photos;
@@ -24,6 +25,9 @@ class PhotoTray extends StatelessWidget {
   final void Function(int oldIndex, int newIndex) onReorder;
   final VoidCallback onAdd;
   final bool dragging;
+
+  /// 拼图模式下显示照片在第几格。
+  final int? Function(PhotoItem)? badgeOf;
 
   @override
   Widget build(BuildContext context) {
@@ -44,58 +48,92 @@ class PhotoTray extends StatelessWidget {
             )
           : Row(children: [
               Expanded(
-                child: ReorderableListView.builder(
+                child: ListView.builder(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.all(8),
-                  buildDefaultDragHandles: false,
                   itemCount: photos.length,
-                  onReorder: onReorder,
                   itemBuilder: (context, i) {
                     final p = photos[i];
                     final isCur = identical(p, current);
-                    return ReorderableDragStartListener(
-                      key: ValueKey(p.path),
-                      index: i,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: GestureDetector(
-                          onTap: () => onTap(p),
-                          child: Opacity(
-                            opacity: p.selected ? 1 : 0.4,
-                            child: Container(
-                              width: 112,
-                              decoration: BoxDecoration(
-                                border: Border.all(color: isCur ? scheme.primary : Colors.transparent, width: 3),
-                                borderRadius: BorderRadius.circular(6),
+                    final tile = Opacity(
+                      opacity: p.selected ? 1 : 0.4,
+                      child: Container(
+                        width: 112,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: isCur ? scheme.primary : Colors.transparent, width: 3),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Stack(fit: StackFit.expand, children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(3),
+                            child: RawImage(image: p.thumb, fit: BoxFit.cover),
+                          ),
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            child: Checkbox(value: p.selected, onChanged: (_) => onToggle(p)),
+                          ),
+                          Positioned(
+                            right: 0,
+                            top: 0,
+                            child: IconButton.filledTonal(
+                              iconSize: 14,
+                              visualDensity: VisualDensity.compact,
+                              tooltip: '从候选区移除',
+                              onPressed: () => onRemove(p),
+                              icon: const Icon(Icons.close),
+                            ),
+                          ),
+                          if (badgeOf?.call(p) case final n?)
+                            Positioned(
+                              right: 6,
+                              bottom: 4,
+                              child: CircleAvatar(
+                                radius: 12,
+                                backgroundColor: scheme.primary,
+                                child: Text('$n', style: TextStyle(fontSize: 12, color: scheme.onPrimary)),
                               ),
-                              child: Stack(fit: StackFit.expand, children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(3),
-                                  child: RawImage(image: p.thumb, fit: BoxFit.cover),
-                                ),
-                                Positioned(
-                                  left: 0,
-                                  top: 0,
-                                  child: Checkbox(value: p.selected, onChanged: (_) => onToggle(p)),
-                                ),
-                                Positioned(
-                                  right: 0,
-                                  top: 0,
-                                  child: IconButton.filledTonal(
-                                    iconSize: 14,
-                                    visualDensity: VisualDensity.compact,
-                                    tooltip: '从候选区移除',
-                                    onPressed: () => onRemove(p),
-                                    icon: const Icon(Icons.close),
-                                  ),
-                                ),
-                                if (!p.printInfo)
-                                  const Positioned(
-                                    left: 6,
-                                    bottom: 4,
-                                    child: Tooltip(message: '不印参数', child: Icon(Icons.text_fields_outlined, size: 16, color: Colors.white70)),
-                                  ),
-                              ]),
+                            ),
+                          if (!p.printInfo)
+                            const Positioned(
+                              left: 6,
+                              bottom: 4,
+                              child: Tooltip(
+                                message: '不印参数',
+                                child: Icon(Icons.text_fields_outlined, size: 16, color: Colors.white70),
+                              ),
+                            ),
+                        ]),
+                      ),
+                    );
+                    // 拖到画布的格子里放照片；拖到另一张缩略图上调整顺序。
+                    return Padding(
+                      key: ValueKey(p.path),
+                      padding: const EdgeInsets.only(right: 8),
+                      child: DragTarget<PhotoItem>(
+                        onWillAcceptWithDetails: (d) => !identical(d.data, p),
+                        onAcceptWithDetails: (d) {
+                          final o = photos.indexOf(d.data);
+                          onReorder(o, i > o ? i + 1 : i);
+                        },
+                        builder: (context, cand, _) => Draggable<PhotoItem>(
+                          data: p,
+                          dragAnchorStrategy: pointerDragAnchorStrategy,
+                          feedback: Opacity(
+                            opacity: 0.85,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: SizedBox(width: 90, height: 68, child: RawImage(image: p.thumb, fit: BoxFit.cover)),
+                            ),
+                          ),
+                          childWhenDragging: Opacity(opacity: 0.3, child: tile),
+                          child: GestureDetector(
+                            onTap: () => onTap(p),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: cand.isNotEmpty ? Border(left: BorderSide(color: scheme.primary, width: 3)) : null,
+                              ),
+                              child: tile,
                             ),
                           ),
                         ),
