@@ -38,4 +38,12 @@ void main() {
     expect(r.width, 1000);
     expect(r.right, 6000);
   });
+
+  test('纯拼接：上下拼时整体比例 = 1 / 各张高度之和', () {
+    final l = stackLayout([1.5, 0.75], vertical: true);
+    expect(l.aspect, closeTo(0.5, 1e-9));
+    expect(l.rects[0].height, closeTo(1 / 3, 1e-9));
+    final h = stackLayout([1.5, 0.75], vertical: false);
+    expect(h.aspect, closeTo(2.25, 1e-9));
+  });
 }

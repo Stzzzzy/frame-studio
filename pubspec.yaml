@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 0.1.0+1
 
 environment:
-  sdk: '>=3.4.0 <4.0.0'
+  sdk: '>=3.8.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -13,6 +13,7 @@ dependencies:
   exif: ^3.3.0
   shared_preferences: ^2.3.0
   desktop_drop: ^0.8.4
+  path_provider: ^2.1.0
 
 dev_dependencies:
   flutter_test:
@@ -21,3 +22,16 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # 开源字体（SIL Open Font License，见 assets/fonts/OFL-*.txt）
+  fonts:
+    - family: Oswald
+      fonts:
+        - asset: assets/fonts/Oswald.ttf
+    - family: Montserrat
+      fonts:
+        - asset: assets/fonts/Montserrat.ttf
+    - family: SpaceMono
+      fonts:
+        - asset: assets/fonts/SpaceMono-Regular.ttf
+        - asset: assets/fonts/SpaceMono-Bold.ttf
+          weight: 700

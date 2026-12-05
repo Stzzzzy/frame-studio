@@ -13,6 +13,8 @@ import '../core/aspect_ratios.dart';
 import '../core/collage_templates.dart';
 import '../core/exif_caption.dart';
 import '../core/layout_spec.dart';
+import '../core/logo_store.dart';
+import '../core/brand_style.dart';
 import '../core/photo_item.dart';
 import '../core/renderer.dart';
 import '../core/settings.dart';
@@ -25,6 +27,9 @@ import 'shot_info_panel.dart';
 Future<ShotInfo?> _readExif(Uint8List bytes) => shotInfoFromExif(bytes);
 
 enum EditorMode { frame, collage, split }
+
+/// 拼图方式：模板 / 自由网格 / 原比例拼接。
+enum CollageKind { template, grid, stack }
 
 /// 预览区背景，避免白色印框和界面混在一起。
 enum PreviewBg { dark, black, checker, light }
@@ -54,7 +59,12 @@ class _EditorPageState extends State<EditorPage> {
   final _focus = <String, Offset>{}; // 每张照片的裁切位置
   double _textScale = 1.0;
   CaptionAlign? _captionAlign;
-  bool _free = false;
+  CollageKind _kind = CollageKind.template;
+  bool get _free => _kind == CollageKind.grid;
+  bool _stackVertical = true;
+  String _templateCategory = templateCategories.first;
+  Map<String, ui.Image> _logos = {};
+  bool _openAfterExport = true;
   double _freeW = 3, _freeH = 4;
   int _freeCols = 3, _freeRows = 3;
   bool _dividers = true;
@@ -87,6 +97,8 @@ class _EditorPageState extends State<EditorPage> {
     super.initState();
     AppSettings.outputDir().then((d) => setState(() => _outDir = d));
     AppSettings.fields().then((f) => setState(() => _fields = f));
+    AppSettings.openAfterExport().then((v) => setState(() => _openAfterExport = v));
+    LogoStore.loadAll().then((m) => setState(() => _logos = m)).catchError((_) {});
   }
 
   // ---------- 版面 ----------
@@ -116,10 +128,31 @@ class _EditorPageState extends State<EditorPage> {
       ? CollageTemplate('自由', _freeCols, _freeRows, _freeW / _freeCols, _freeH / _freeRows)
       : _template;
 
+  /// 格子数量：原比例拼接时 = 勾选的照片数（最多 12 张）。
+  int get _slotCount => _kind == CollageKind.stack ? _selected.length.clamp(1, 12) : _activeTemplate.count;
+
   /// 拼图：照片按 _slotPhotos 的顺序放进格子，不印参数。
   LayoutSpec _collageSpec() {
-    final t = _activeTemplate;
     final g = _dividers ? _gap : 0.0;
+    if (_kind == CollageKind.stack) {
+      _fitSlots(_slotCount);
+      final aspects = [for (final p in _slotPhotos) p == null ? 1.0 : p.image.width / p.image.height];
+      final layout = stackLayout(aspects, vertical: _stackVertical, gap: g);
+      final base = LayoutSpec(
+        aspect: 1,
+        contentAspect: layout.aspect,
+        slots: [
+          for (var i = 0; i < layout.rects.length; i++) Slot(rect: layout.rects[i], imagePath: _slotPhotos[i]?.path),
+        ],
+        fitMode: FitMode.crop,
+        backgroundColor: _dividerColor,
+        frame: _outerBorder > 0 ? FrameStyle.even : FrameStyle.none,
+        frameWidth: _outerBorder,
+        gap: g,
+      );
+      return base.copyWith(aspect: canvasAspectForContent(base));
+    }
+    final t = _activeTemplate;
     final slots = t.slots(gap: g);
     _fitSlots(t.count);
     final base = LayoutSpec(
@@ -169,8 +202,7 @@ class _EditorPageState extends State<EditorPage> {
 
   /// 候选区点击（拼图模式）：有选中的格子就放进去；否则按点击顺序放进下一个空格，再点一次取出。
   void _trayTapInCollage(PhotoItem p) {
-    final t = _activeTemplate;
-    _fitSlots(t.count);
+    _fitSlots(_slotCount);
     if (_activeSlot != null) {
       final old = _slotPhotos.indexOf(p);
       if (old >= 0) _slotPhotos[old] = _slotPhotos[_activeSlot!]; // 已在别的格子里就交换
@@ -244,7 +276,7 @@ class _EditorPageState extends State<EditorPage> {
     });
   }
 
-  Map<String, ui.Image> get _imageMap => {for (final p in _photos) p.path: p.image};
+  Map<String, ui.Image> get _imageMap => {..._logos, for (final p in _photos) p.path: p.image};
 
   // ---------- 导入 / 候选区 ----------
 
@@ -358,6 +390,7 @@ class _EditorPageState extends State<EditorPage> {
         await _savePng(img, _uniquePath(dir, 'collage_${DateTime.now().millisecondsSinceEpoch}'));
         _toast('已导出拼图 ${img.width}×${img.height} 到 $dir');
       }
+      if (_openAfterExport) await _openFolder(dir);
     } catch (e) {
       _toast('导出失败：$e');
     } finally {
@@ -406,6 +439,96 @@ class _EditorPageState extends State<EditorPage> {
     return rec.endRecording().toImage(w.toInt(), h.round().clamp(1, 100000));
   }
 
+  /// 用系统文件管理器打开文件夹。
+  Future<void> _openFolder(String dir) async {
+    try {
+      if (Platform.isWindows) {
+        await Process.run('explorer', [dir]);
+      } else if (Platform.isMacOS) {
+        await Process.run('open', [dir]);
+      } else if (Platform.isLinux) {
+        await Process.run('xdg-open', [dir]);
+      }
+    } catch (_) {}
+  }
+
+  /// 品牌 Logo 管理：用户自己导入商标图片，软件不附带。
+  Future<void> _manageLogos() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setDlg) {
+        Widget row(BrandStyle b, bool film) {
+          final img = _logos[logoKey(b.key, film: film)];
+          return ListTile(
+            dense: true,
+            leading: SizedBox(
+              width: 72,
+              height: 28,
+              child: img == null
+                  ? Center(
+                      child: Text(b.text,
+                          style: TextStyle(
+                              fontFamily: b.font,
+                              fontVariations: [ui.FontVariation('wght', b.weight)],
+                              fontStyle: b.italic ? FontStyle.italic : FontStyle.normal,
+                              letterSpacing: 13 * b.spacing,
+                              fontSize: 13,
+                              color: b.color)),
+                    )
+                  : RawImage(image: img, fit: BoxFit.contain),
+            ),
+            title: Text(b.display),
+            subtitle: Text(img == null ? '未导入，使用风格文字' : '已导入 Logo'),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              TextButton(
+                onPressed: () async {
+                  final res = await FilePicker.platform.pickFiles(type: FileType.image);
+                  final path = res?.files.single.path;
+                  if (path == null) return;
+                  final im = await LogoStore.import(b.key, film, path);
+                  setState(() => _logos[logoKey(b.key, film: film)] = im);
+                  setDlg(() {});
+                },
+                child: Text(img == null ? '导入图片' : '更换'),
+              ),
+              if (img != null)
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  onPressed: () async {
+                    await LogoStore.remove(b.key, film);
+                    setState(() => _logos.remove(logoKey(b.key, film: film)));
+                    setDlg(() {});
+                  },
+                ),
+            ]),
+          );
+        }
+
+        return AlertDialog(
+          title: const Text('品牌 Logo'),
+          content: SizedBox(
+            width: 480,
+            height: 520,
+            child: ListView(children: [
+              const Text(
+                '照片的机身品牌和胶卷品牌会自动识别。没导入图片时用开源字体模拟的品牌风格文字；'
+                '导入透明底 PNG 后印框上显示你的图片。\n商标属于各品牌，自己使用没问题，公开发布软件时不要附带商标图片。',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              const Text('相机 / 镜头', style: TextStyle(fontWeight: FontWeight.w600)),
+              for (final b in cameraBrands) row(b, false),
+              const SizedBox(height: 8),
+              const Text('胶卷', style: TextStyle(fontWeight: FontWeight.w600)),
+              for (final b in filmBrands) row(b, true),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('完成'))],
+        );
+      }),
+    );
+  }
+
   void _toast(String s) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
   }
@@ -414,7 +537,7 @@ class _EditorPageState extends State<EditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (_mode == EditorMode.collage) _fitSlots(_activeTemplate.count);
+    if (_mode == EditorMode.collage) _fitSlots(_slotCount);
     final canExport = !_busy &&
         switch (_mode) {
           EditorMode.frame => _selected.isNotEmpty,
@@ -464,7 +587,23 @@ class _EditorPageState extends State<EditorPage> {
                 label: Text(outName == null ? '设置输出文件夹' : '输出：$outName'),
               ),
             ),
-            const SizedBox(width: 8),
+            PopupMenuButton<String>(
+              tooltip: '导出设置',
+              icon: const Icon(Icons.more_vert),
+              itemBuilder: (_) => [
+                CheckedPopupMenuItem(value: 'open', checked: _openAfterExport, child: const Text('导出后打开文件夹')),
+                const PopupMenuItem(value: 'show', child: Text('现在打开输出文件夹')),
+              ],
+              onSelected: (v) {
+                if (v == 'open') {
+                  setState(() => _openAfterExport = !_openAfterExport);
+                  AppSettings.setOpenAfterExport(_openAfterExport);
+                } else if (_outDir != null) {
+                  _openFolder(_outDir!);
+                }
+              },
+            ),
+            const SizedBox(width: 4),
             FilledButton.icon(
               onPressed: canExport ? _export : null,
               icon: _busy
@@ -736,6 +875,12 @@ class _EditorPageState extends State<EditorPage> {
             _captionAlign ?? (_frame == FrameStyle.exifBar ? CaptionAlign.split : CaptionAlign.center),
             (v) => _captionAlign = v,
           ),
+          OutlinedButton.icon(
+            onPressed: _manageLogos,
+            icon: const Icon(Icons.branding_watermark_outlined),
+            label: const Text('品牌 Logo（机身 / 胶卷）'),
+          ),
+          const SizedBox(height: 14),
         ],
         _ratioChips(),
         if (!_aspect.isOriginal) ...[
@@ -788,24 +933,42 @@ class _EditorPageState extends State<EditorPage> {
 
   /// 拼图页。
   Widget _collageControls() {
-    final t = _activeTemplate;
+    final count = _slotCount;
     final filled = _slotPhotos.where((p) => p != null).length;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        SegmentedButton<bool>(
+        SegmentedButton<CollageKind>(
           segments: const [
-            ButtonSegment(value: false, label: Text('模板拼图')),
-            ButtonSegment(value: true, label: Text('自由拼图')),
+            ButtonSegment(value: CollageKind.template, label: Text('模板')),
+            ButtonSegment(value: CollageKind.grid, label: Text('自由网格')),
+            ButtonSegment(value: CollageKind.stack, label: Text('纯拼接')),
           ],
-          selected: {_free},
+          selected: {_kind},
           onSelectionChanged: (v) => setState(() {
-            _free = v.first;
+            _kind = v.first;
             _activeSlot = null;
+            // 自由网格、纯拼接默认不要任何边框和分割线。
+            if (_kind != CollageKind.template) {
+              _dividers = false;
+              _outerBorder = 0;
+            }
           }),
         ),
         const SizedBox(height: 16),
-        if (_free) ...[
+        if (_kind == CollageKind.stack) ...[
+          Text('每张照片保持自己的比例，不裁切，按顺序排成一列；默认没有边框。', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 8),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('上下拼'), icon: Icon(Icons.view_agenda_outlined)),
+              ButtonSegment(value: false, label: Text('左右拼'), icon: Icon(Icons.view_column_outlined)),
+            ],
+            selected: {_stackVertical},
+            onSelectionChanged: (v) => setState(() => _stackVertical = v.first),
+          ),
+          const SizedBox(height: 14),
+        ] else if (_free) ...[
           _label('整体比例（宽 : 高）'),
           Row(children: [
             _numField('宽', _freeW, (v) => _freeW = v.toDouble()),
@@ -834,25 +997,48 @@ class _EditorPageState extends State<EditorPage> {
           Text('输入后按回车生效。默认不留白边，分割线可在下面打开。', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 14),
         ] else ...[
-          _label('推荐组合'),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final r in collageRecipes)
-              Tooltip(
-                message: r.note ?? '',
-                child: ActionChip(
-                  label: Text(r.label),
-                  onPressed: () => setState(() {
-                    _template = r.template;
-                    _aspectGroup = r.aspectGroup;
-                    _aspect = aspectPresets.firstWhere((a) => a.group == r.aspectGroup && a.label == r.aspectLabel);
-                    _fit = FitMode.crop;
-                  }),
-                ),
+          _label('模板'),
+          Wrap(spacing: 6, children: [
+            for (final c in templateCategories)
+              ChoiceChip(
+                label: Text(c),
+                selected: c == _templateCategory,
+                onSelected: (_) => setState(() => _templateCategory = c),
               ),
           ]),
-          const SizedBox(height: 14),
-          _chips('拼图模板', [for (final t in collageTemplates.where((t) => t.count > 1)) (t, t.label)], _template,
-              (v) => _template = v),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final tpl in collageTemplates.where((x) => x.category == _templateCategory))
+              _TemplateCard(
+                template: tpl,
+                selected: identical(tpl, _template),
+                onTap: () => setState(() => _template = tpl),
+              ),
+          ]),
+          const SizedBox(height: 8),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('推荐组合（模板 + 平台比例）'),
+            children: [
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final r in collageRecipes)
+                  Tooltip(
+                    message: r.note ?? '',
+                    child: ActionChip(
+                      label: Text(r.label),
+                      onPressed: () => setState(() {
+                        _template = r.template;
+                        _templateCategory = r.template.category;
+                        _aspectGroup = r.aspectGroup;
+                        _aspect = aspectPresets.firstWhere((a) => a.group == r.aspectGroup && a.label == r.aspectLabel);
+                        _fit = FitMode.crop;
+                      }),
+                    ),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+            ],
+          ),
           _ratioChips(),
         ],
         SwitchListTile(
@@ -866,13 +1052,13 @@ class _EditorPageState extends State<EditorPage> {
         ],
         _label('外边框'),
         Slider(value: _outerBorder, min: 0, max: 0.1, onChanged: (v) => setState(() => _outerBorder = v)),
-        if (_dividers || _outerBorder > 0 || (!_free && !_aspect.isOriginal))
+        if (_dividers || _outerBorder > 0 || (_kind == CollageKind.template && !_aspect.isOriginal))
           _chips('分割线 / 边框颜色', const [
             (Color(0xFFFFFFFF), '白'),
             (Color(0xFFF3EFE6), '米白'),
             (Color(0xFF1C1C1C), '黑'),
           ], _dividerColor, (v) => _dividerColor = v),
-        _fitChips(),
+        if (_kind != CollageKind.stack) _fitChips(),
         const Divider(height: 24),
         _label('照片顺序'),
         Text(
@@ -883,11 +1069,11 @@ class _EditorPageState extends State<EditorPage> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
-        Text('已放 $filled / ${t.count} 格', style: Theme.of(context).textTheme.bodySmall),
+        Text('已放 $filled / $count 格', style: Theme.of(context).textTheme.bodySmall),
         Wrap(spacing: 8, children: [
           TextButton(
             onPressed: () => setState(() {
-              _slotPhotos = List<PhotoItem?>.filled(t.count, null);
+              _slotPhotos = List<PhotoItem?>.filled(count, null);
               _activeSlot = null;
               _autoFill();
             }),
@@ -895,7 +1081,7 @@ class _EditorPageState extends State<EditorPage> {
           ),
           TextButton(
             onPressed: () => setState(() {
-              _slotPhotos = List<PhotoItem?>.filled(t.count, null);
+              _slotPhotos = List<PhotoItem?>.filled(count, null);
               _activeSlot = null;
             }),
             child: const Text('清空格子'),
@@ -918,6 +1104,13 @@ class _EditorPageState extends State<EditorPage> {
       children: [
         _chips('切成', const [((1, 1), '只裁切 1 张'), ((3, 3), '3×3 九宫格'), ((3, 1), '1 行 3 张'), ((3, 2), '2 行 3 张'), ((2, 2), '2×2')],
             _splitGrid, (v) => _splitGrid = v),
+        Row(children: [
+          const Text('自定义：'),
+          _numField('行', _splitGrid.$2, (v) => _splitGrid = (_splitGrid.$1, v.toInt()), integer: true),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('×')),
+          _numField('列', _splitGrid.$1, (v) => _splitGrid = (v.toInt(), _splitGrid.$2), integer: true),
+        ]),
+        const SizedBox(height: 14),
         _chips('每张比例', const [
           ((1.0, 1.0), '1:1'),
           ((3.0, 4.0), '3:4'),
@@ -928,6 +1121,15 @@ class _EditorPageState extends State<EditorPage> {
           ((65.0, 24.0), 'XPan 65:24'),
         ], _splitCell,
             (v) => _splitCell = v),
+        Row(children: [
+          const Text('自定义：'),
+          _numField('宽', _splitCell.$1, (v) => _splitCell = (v.toDouble(), _splitCell.$2)),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text(':')),
+          _numField('高', _splitCell.$2, (v) => _splitCell = (_splitCell.$1, v.toDouble())),
+        ]),
+        const SizedBox(height: 4),
+        Text('输入后按回车生效，最多 10×10。', style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 14),
         Text('切割区域', style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 4),
         const Text('在预览图上拖动选择位置，滚轮或下面的滑块调整大小。', style: TextStyle(fontSize: 12)),
@@ -1055,4 +1257,66 @@ class _SlotOverlay extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SlotOverlay old) => true;
+}
+
+/// 模板小卡片：画出格子排布 + 名称。
+class _TemplateCard extends StatelessWidget {
+  const _TemplateCard({required this.template, required this.selected, required this.onTap});
+  final CollageTemplate template;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: 92,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: selected ? scheme.primary : scheme.outlineVariant, width: selected ? 2 : 1),
+          color: selected ? scheme.primaryContainer.withValues(alpha: 0.3) : null,
+        ),
+        child: Column(children: [
+          SizedBox(
+            height: 56,
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: template.aspectWithGap(0.04),
+                child: CustomPaint(painter: _TemplateIcon(template, scheme.onSurfaceVariant)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(template.label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _TemplateIcon extends CustomPainter {
+  _TemplateIcon(this.t, this.color);
+  final CollageTemplate t;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color.withValues(alpha: 0.6);
+    for (final s in t.slots(gap: 0.04)) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(s.rect.left * size.width, s.rect.top * size.height, s.rect.width * size.width, s.rect.height * size.height),
+          const Radius.circular(2),
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TemplateIcon old) => false;
 }

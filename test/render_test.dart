@@ -51,4 +51,20 @@ void main() {
     final big = contentRect(const Size(1000, 1000), spec(2));
     expect(big.height, lessThan(small.height));
   });
+
+  test('有品牌 Logo 图片和胶卷品牌时能渲染', () async {
+    final img = await _solid(300, 200);
+    final logo = await _solid(120, 40);
+    const info = ShotInfo(camera: 'SONY ILCE-7CM2', lens: 'FE 35mm F1.8', film: 'Kodak Portra 400', date: '2026.12.05');
+    for (final f in [FrameStyle.exifBar, FrameStyle.polaroid]) {
+      final spec = LayoutSpec(
+        aspect: 1,
+        slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: 'a')],
+        frame: f,
+        info: info,
+      );
+      final out = await renderLayout(spec, {'a': img, 'logo:sony': logo, 'logo:film:kodak': logo}, 400);
+      expect(out.width, 400);
+    }
+  });
 }

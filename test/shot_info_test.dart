@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frame_studio/core/brand_style.dart';
 import 'package:frame_studio/core/shot_info.dart';
 
 void main() {
@@ -17,5 +18,18 @@ void main() {
   test('空字段不产生多余分隔符', () {
     expect(const ShotInfo(camera: 'Nikon FM2').toCaption(), 'Nikon FM2');
     expect(const ShotInfo().isEmpty, isTrue);
+  });
+
+  test('识别品牌并拆出型号', () {
+    final a = splitBrand('SONY ILCE-7CM2', cameraBrands);
+    expect(a.brand?.key, 'sony');
+    expect(a.rest, 'ILCE-7CM2');
+    final b = splitBrand('Hasselblad X2D 100C', cameraBrands);
+    expect(b.brand?.key, 'hasselblad');
+    expect(b.rest, 'X2D 100C');
+    final f = splitBrand('Kodak Portra 400', filmBrands);
+    expect(f.brand?.key, 'kodak');
+    expect(f.rest, 'Portra 400');
+    expect(splitBrand('Some Camera', cameraBrands).brand, isNull);
   });
 }

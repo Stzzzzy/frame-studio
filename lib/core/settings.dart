@@ -6,6 +6,13 @@ import 'shot_info.dart';
 class AppSettings {
   static const _outDir = 'output_dir';
   static const _fields = 'caption_fields';
+  static const _openAfter = 'open_after_export';
+
+  static Future<bool> openAfterExport() async =>
+      (await SharedPreferences.getInstance()).getBool(_openAfter) ?? true;
+
+  static Future<void> setOpenAfterExport(bool v) async =>
+      (await SharedPreferences.getInstance()).setBool(_openAfter, v);
 
   static Future<String?> outputDir() async => (await SharedPreferences.getInstance()).getString(_outDir);
 

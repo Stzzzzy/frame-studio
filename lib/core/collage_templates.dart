@@ -5,9 +5,12 @@ import 'layout_spec.dart';
 /// 拼图模板：cols×rows 个格子，每格固定宽高比。
 /// 整个拼图的比例 = (cols×格宽) : (rows×格高)，例如三张 XPan 纵向堆叠 = 65 : 72。
 class CollageTemplate {
-  const CollageTemplate(this.label, this.cols, this.rows, this.cellW, this.cellH);
+  const CollageTemplate(this.label, this.cols, this.rows, this.cellW, this.cellH, {this.category = ''});
 
   final String label;
+
+  /// 分类：XPan 宽幅 / 宫格 / 并排。
+  final String category;
   final int cols;
   final int rows;
   final double cellW;
@@ -41,14 +44,14 @@ class CollageTemplate {
 
 const collageTemplates = <CollageTemplate>[
   CollageTemplate('单张', 1, 1, 1, 1),
-  CollageTemplate('四张 XPan 纵向', 1, 4, 65, 24),
-  CollageTemplate('三张 XPan 纵向', 1, 3, 65, 24),
-  CollageTemplate('两张 XPan 纵向', 1, 2, 65, 24),
-  CollageTemplate('九宫格 1:1', 3, 3, 1, 1),
-  CollageTemplate('四宫格 1:1', 2, 2, 1, 1),
-  CollageTemplate('两张 3:4 左右', 2, 1, 3, 4),
-  CollageTemplate('三张 3:4 横排', 3, 1, 3, 4),
-  CollageTemplate('两张 3:2 纵向', 1, 2, 3, 2),
+  CollageTemplate('两张 XPan 纵向', 1, 2, 65, 24, category: 'XPan 宽幅'),
+  CollageTemplate('三张 XPan 纵向', 1, 3, 65, 24, category: 'XPan 宽幅'),
+  CollageTemplate('四张 XPan 纵向', 1, 4, 65, 24, category: 'XPan 宽幅'),
+  CollageTemplate('四宫格 1:1', 2, 2, 1, 1, category: '宫格'),
+  CollageTemplate('九宫格 1:1', 3, 3, 1, 1, category: '宫格'),
+  CollageTemplate('两张 3:4 左右', 2, 1, 3, 4, category: '并排'),
+  CollageTemplate('三张 3:4 横排', 3, 1, 3, 4, category: '并排'),
+  CollageTemplate('两张 3:2 纵向', 1, 2, 3, 2, category: '并排'),
 ];
 
 /// 推荐组合：拼图模板 + 平台比例 + 印框，一键套用。
@@ -78,3 +81,33 @@ const collageRecipes = <CollageRecipe>[
   CollageRecipe('九宫格 → 朋友圈 1:1', '九宫格 1:1', '微信', '朋友圈方图 1:1'),
   CollageRecipe('两张 3:4 → 小红书横图 4:3', '两张 3:4 左右', '小红书', '横图 4:3'),
 ];
+
+const templateCategories = ['XPan 宽幅', '宫格', '并排'];
+
+/// 原比例拼接：每张照片保持自己的比例，不裁切，纵向或横向排成一列。
+/// 返回归一化槽位和整体宽高比。
+({List<Rect> rects, double aspect}) stackLayout(List<double> aspects, {required bool vertical, double gap = 0}) {
+  if (aspects.isEmpty) return (rects: const [], aspect: 1);
+  if (vertical) {
+    // 宽度统一为 1，高度 = 1 / 比例。
+    final hs = aspects.map((a) => 1 / a).toList();
+    final total = hs.fold<double>(0, (a, b) => a + b) + gap * (hs.length - 1);
+    var y = 0.0;
+    final rects = <Rect>[];
+    for (final h in hs) {
+      rects.add(Rect.fromLTWH(0, y / total, 1, h / total));
+      y += h + gap;
+    }
+    return (rects: rects, aspect: 1 / total);
+  } else {
+    final ws = aspects;
+    final total = ws.fold<double>(0, (a, b) => a + b) + gap * (ws.length - 1);
+    var x = 0.0;
+    final rects = <Rect>[];
+    for (final w in ws) {
+      rects.add(Rect.fromLTWH(x / total, 0, w / total, 1));
+      x += w + gap;
+    }
+    return (rects: rects, aspect: total);
+  }
+}

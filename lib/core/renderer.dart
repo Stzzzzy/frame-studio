@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
+import 'brand_style.dart';
 import 'layout_spec.dart';
 
 /// 两行文字区域的高度（像素）。
@@ -141,96 +142,178 @@ void paintLayout(
     _paintImage(canvas, rects[i], img, spec, slot, radius);
   }
 
-  if (spec.hasText) _paintText(canvas, size, spec);
+  if (spec.hasText) _paintText(canvas, size, spec, images);
 }
 
 Color _textColorOn(Color bg) => bg.computeLuminance() > 0.5 ? const Color(0xFF1E1E1E) : const Color(0xFFF2F2F2);
 
-TextPainter _tp(String text, double fontSize, Color color, {bool bold = false, TextAlign align = TextAlign.left}) =>
-    TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(
-          color: color,
-          fontSize: fontSize,
-          height: 1.2,
-          fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
-          letterSpacing: fontSize * 0.02,
-        ),
-      ),
-      textAlign: align,
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      ellipsis: '…',
-    );
-
-/// 文字块：若干行，第一行粗体。
-List<TextPainter> _block(List<String> lines, double big, double small, Color color, TextAlign align, double maxW) {
-  final out = <TextPainter>[];
-  for (final l in lines.where((l) => l.trim().isNotEmpty)) {
-    final first = out.isEmpty;
-    out.add(_tp(l, first ? big : small, first ? color : color.withValues(alpha: 0.7), bold: first, align: align)
-      ..layout(maxWidth: maxW));
-  }
-  return out;
+/// 一行里的一段：文字或 Logo 图片。
+class _Seg {
+  _Seg.text(TextPainter this.tp)
+      : img = null,
+        width = tp.width,
+        height = tp.height;
+  _Seg.image(ui.Image this.img, double h)
+      : tp = null,
+        height = h,
+        width = h * img.width / img.height;
+  final TextPainter? tp;
+  final ui.Image? img;
+  final double width;
+  final double height;
 }
 
-double _blockHeight(List<TextPainter> b, double lineGap) =>
-    b.fold<double>(0, (h, t) => h + t.height) + (b.length > 1 ? lineGap * (b.length - 1) : 0);
+class _Line {
+  _Line(this.segs, this.gap);
+  final List<_Seg> segs;
+  final double gap;
+  bool get isEmpty => segs.isEmpty;
+  double get width => segs.fold<double>(0, (w, s) => w + s.width) + (segs.length > 1 ? gap * (segs.length - 1) : 0);
+  double get height => segs.fold<double>(0, (h, s) => math.max(h, s.height));
 
-/// 在 [area] 内按对齐方式画文字块（垂直居中）。
-void _paintBlock(Canvas canvas, List<TextPainter> b, Rect area, CaptionAlign align, double lineGap) {
-  var y = area.top + (area.height - _blockHeight(b, lineGap)) / 2;
-  for (final t in b) {
+  void paint(Canvas canvas, Offset topLeft) {
+    var x = topLeft.dx;
+    final h = height;
+    for (final s in segs) {
+      final y = topLeft.dy + (h - s.height) / 2;
+      if (s.tp != null) {
+        s.tp!.paint(canvas, Offset(x, y));
+      } else {
+        final img = s.img!;
+        canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+            Rect.fromLTWH(x, y, s.width, s.height), Paint()..filterQuality = FilterQuality.high);
+      }
+      x += s.width + gap;
+    }
+  }
+}
+
+TextPainter _text(String text, double size, Color color,
+    {String? font, double weight = 400, double spacing = 0.02, bool italic = false}) {
+  return TextPainter(
+    text: TextSpan(
+      text: text,
+      style: TextStyle(
+        color: color,
+        fontSize: size,
+        height: 1.15,
+        fontFamily: font,
+        fontWeight: weight >= 600 ? FontWeight.w700 : FontWeight.w400,
+        fontVariations: [ui.FontVariation('wght', weight)],
+        fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+        letterSpacing: size * spacing,
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+  )..layout();
+}
+
+/// 品牌部分：有用户导入的 Logo 就画图片，否则用品牌风格文字；后面接型号。
+List<_Seg> _brandSegs(String text, List<BrandStyle> brands, double size, Color color, Map<String, ui.Image> images,
+    {bool film = false, double restWeight = 500, String? restFont}) {
+  if (text.trim().isEmpty) return [];
+  final sp = splitBrand(text, brands);
+  final segs = <_Seg>[];
+  final b = sp.brand;
+  if (b != null) {
+    final logo = images[logoKey(b.key, film: film)];
+    if (logo != null) {
+      segs.add(_Seg.image(logo, size * 1.15));
+    } else {
+      segs.add(_Seg.text(_text(b.text, size, b.color ?? color,
+          font: b.font, weight: b.weight, spacing: b.spacing, italic: b.italic)));
+    }
+  }
+  if (sp.rest.isNotEmpty) {
+    segs.add(_Seg.text(_text(film ? sp.rest.toUpperCase() : sp.rest, size * (b == null ? 1 : 0.92), color,
+        font: restFont ?? (film ? 'Oswald' : 'Montserrat'), weight: restWeight, spacing: film ? 0.08 : 0.02)));
+  }
+  return segs;
+}
+
+/// 把若干行垂直居中画在 [area] 里。
+void _paintLines(Canvas canvas, List<_Line> lines, Rect area, CaptionAlign align, double lineGap) {
+  final ls = lines.where((l) => !l.isEmpty).toList();
+  final total = ls.fold<double>(0, (h, l) => h + l.height) + (ls.length > 1 ? lineGap * (ls.length - 1) : 0);
+  var y = area.top + (area.height - total) / 2;
+  for (final l in ls) {
     final x = switch (align) {
       CaptionAlign.left || CaptionAlign.split => area.left,
-      CaptionAlign.center => area.center.dx - t.width / 2,
-      CaptionAlign.right => area.right - t.width,
+      CaptionAlign.center => area.center.dx - l.width / 2,
+      CaptionAlign.right => area.right - l.width,
     };
-    t.paint(canvas, Offset(x, y));
-    y += t.height + lineGap;
+    l.paint(canvas, Offset(x, y));
+    y += l.height + lineGap;
   }
 }
 
-void _paintText(Canvas canvas, Size size, LayoutSpec spec) {
+double _linesHeight(List<_Line> lines, double lineGap) {
+  final ls = lines.where((l) => !l.isEmpty).toList();
+  return ls.fold<double>(0, (h, l) => h + l.height) + (ls.length > 1 ? lineGap * (ls.length - 1) : 0);
+}
+
+double _linesWidth(List<_Line> lines) => lines.fold<double>(0, (w, l) => math.max(w, l.width));
+
+void _paintText(Canvas canvas, Size size, LayoutSpec spec, Map<String, ui.Image> images) {
   final info = spec.info!;
   final fields = spec.fields;
   final f = _frameMetrics(size, spec);
   final content = contentRect(size, spec);
   final big = size.shortestSide * 0.026 * spec.textScale;
   final small = size.shortestSide * 0.019 * spec.textScale;
-  final lineGap = small * 0.35;
+  final lineGap = small * 0.4;
+  final segGap = small * 0.5;
   final color = spec.frame == FrameStyle.blurCard ? const Color(0xFFF5F5F5) : _textColorOn(spec.backgroundColor);
+  final sub = color.withValues(alpha: 0.7);
 
-  // 文字区域：印框底边。参数栏左右留出内边距。
   final pad = spec.frame == FrameStyle.exifBar ? size.shortestSide * 0.035 : 0.0;
   final left = spec.frame == FrameStyle.exifBar ? pad : content.left;
   final right = spec.frame == FrameStyle.exifBar ? size.width - pad : content.right;
-  final area = Rect.fromLTRB(left, size.height - f.bottom, right, size.height - (spec.frame == FrameStyle.exifBar ? 0 : f.side * 0.3));
+  final area = Rect.fromLTRB(
+      left, size.height - f.bottom, right, size.height - (spec.frame == FrameStyle.exifBar ? 0 : f.side * 0.3));
+
+  final camera = info.value('camera', fields);
+  final lens = info.value('lens', fields);
+  final film = info.value('film', fields);
+  final date = info.value('date', fields);
+  final params = info.paramLine(fields);
+
+  List<_Seg> filmSegs(double sz) => _brandSegs(film, filmBrands, sz, color, images, film: true);
+  // 胶片照片的日期用橙色等宽字体，像胶片机的日期印。
+  _Seg? dateSeg(double sz) => date.isEmpty
+      ? null
+      : _Seg.text(_text(date, sz * 0.95, film.isNotEmpty ? const Color(0xFFF08A24) : sub, font: 'SpaceMono', weight: 700, spacing: 0.04));
+  _Seg? paramSeg(double sz, Color c, {double weight = 600}) =>
+      params.isEmpty ? null : _Seg.text(_text(params, sz, c, font: 'Montserrat', weight: weight));
 
   final align = spec.effectiveAlign;
-  final device = [info.value('camera', fields), info.value('lens', fields)];
-  final params = [info.paramLine(fields), info.filmDateLine(fields)];
-
   if (align == CaptionAlign.split) {
-    // 左：机身 / 镜头；右：参数 / 胶卷 · 日期；两侧都有内容时中间画分隔线。
-    final half = area.width / 2 - big;
-    final lb = _block(device, big, small, color, TextAlign.left, half);
-    final rb = _block(params, big, small, color, TextAlign.right, half);
-    if (lb.isEmpty || rb.isEmpty) {
-      // 只有一侧有内容（例如胶片只填了胶卷），就放在左侧，字号不缩小。
-      _paintBlock(canvas, lb.isEmpty ? rb : lb, area, CaptionAlign.left, lineGap);
+    final leftLines = [
+      _Line(_brandSegs(camera, cameraBrands, big, color, images, restWeight: 600), segGap),
+      _Line(lens.isEmpty ? [] : [_Seg.text(_text(lens, small, sub, font: 'Montserrat', weight: 500))], segGap),
+    ];
+    final rightLines = [
+      _Line([?paramSeg(big, color)], segGap),
+      _Line([...filmSegs(small), ?dateSeg(small)], segGap),
+    ];
+    final lh = _linesHeight(leftLines, lineGap), rh = _linesHeight(rightLines, lineGap);
+    if (lh == 0 || rh == 0) {
+      // 只有一侧有内容（例如胶片只填了胶卷），放左侧并用大字。
+      final only = lh == 0
+          ? [_Line([?paramSeg(big, color)], segGap), _Line([...filmSegs(params.isEmpty ? big : small), ?dateSeg(small)], segGap)]
+          : leftLines;
+      _paintLines(canvas, only, area, CaptionAlign.left, lineGap);
       return;
     }
-    _paintBlock(canvas, lb, area, CaptionAlign.left, lineGap);
-    final rw = rb.fold<double>(0, (w, t) => math.max(w, t.width));
+    _paintLines(canvas, leftLines, area, CaptionAlign.left, lineGap);
+    final rw = _linesWidth(rightLines);
     final rArea = Rect.fromLTRB(area.right - rw, area.top, area.right, area.bottom);
-    _paintBlock(canvas, rb, rArea, CaptionAlign.left, lineGap);
+    _paintLines(canvas, rightLines, rArea, CaptionAlign.left, lineGap);
     final x = rArea.left - big * 0.8;
-    final h = _blockHeight(rb, lineGap);
     canvas.drawLine(
-      Offset(x, area.center.dy - h / 2),
-      Offset(x, area.center.dy + h / 2),
+      Offset(x, area.center.dy - rh / 2),
+      Offset(x, area.center.dy + rh / 2),
       Paint()
         ..color = color.withValues(alpha: 0.4)
         ..strokeWidth = math.max(1, small * 0.08),
@@ -238,17 +321,14 @@ void _paintText(Canvas canvas, Size size, LayoutSpec spec) {
     return;
   }
 
-  // 两行：设备 / 胶卷 参数 日期
-  final line2 = [info.value('film', fields), info.paramLine(fields), info.value('date', fields)]
-      .where((s) => s.isNotEmpty)
-      .join('   ');
-  final ta = switch (align) {
-    CaptionAlign.right => TextAlign.right,
-    CaptionAlign.center => TextAlign.center,
-    _ => TextAlign.left,
-  };
-  final b = _block([device.where((s) => s.isNotEmpty).join(' · '), line2], big, small, color, ta, area.width);
-  _paintBlock(canvas, b, area, align, lineGap);
+  // 两行：品牌机身 · 镜头 / 胶卷 参数 日期
+  final line1 = _Line([
+    ..._brandSegs(camera, cameraBrands, big, color, images, restWeight: 600),
+    if (lens.isNotEmpty) _Seg.text(_text(lens, big * 0.8, sub, font: 'Montserrat', weight: 500)),
+  ], segGap);
+  final film2 = filmSegs(line1.isEmpty ? big : small);
+  final line2 = _Line([...film2, ?paramSeg(small, sub, weight: 500), ?dateSeg(small)], segGap * 1.4);
+  _paintLines(canvas, [line1, line2], area, align, lineGap);
 }
 
 void _paintImage(Canvas canvas, Rect r, ui.Image img, LayoutSpec spec, Slot slot, [double radius = 0]) {
