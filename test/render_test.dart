@@ -1,0 +1,54 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/painting.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frame_studio/core/layout_spec.dart';
+import 'package:frame_studio/core/renderer.dart';
+import 'package:frame_studio/core/shot_info.dart';
+
+Future<ui.Image> _solid(int w, int h) {
+  final rec = ui.PictureRecorder();
+  Canvas(rec).drawRect(Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Paint()..color = const Color(0xFF336699));
+  return rec.endRecording().toImage(w, h);
+}
+
+void main() {
+  // 胶片照片没有 EXIF，只套用了胶卷预设：每种印框都应该有文字区域并能正常渲染。
+  const filmOnly = ShotInfo(film: 'Kodak Portra 400', iso: '400');
+
+  test('只有胶卷信息时 hasText 为真，文字为胶卷名', () {
+    expect(filmOnly.toCaption(), 'Kodak Portra 400');
+    for (final f in [FrameStyle.exifBar, FrameStyle.polaroid, FrameStyle.even, FrameStyle.blurCard]) {
+      final spec = LayoutSpec(aspect: 1, slots: LayoutSpec.grid(1, 1), frame: f, info: filmOnly);
+      expect(spec.hasText, isTrue, reason: '$f');
+    }
+    expect(const LayoutSpec(aspect: 1, slots: [], frame: FrameStyle.none, info: filmOnly).hasText, isFalse);
+  });
+
+  test('各种印框 + 文字位置 + 裁切位置都能渲染', () async {
+    final img = await _solid(300, 200);
+    for (final f in FrameStyle.values) {
+      for (final a in [null, ...CaptionAlign.values]) {
+        final spec = LayoutSpec(
+          aspect: 3 / 4,
+          slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: 'a', focus: const Offset(0.5, -1))],
+          frame: f,
+          fitMode: FitMode.crop,
+          info: filmOnly,
+          textScale: 1.5,
+          captionAlign: a,
+        );
+        final out = await renderLayout(spec, {'a': img}, 300);
+        expect(out.width, 300);
+      }
+    }
+  });
+
+  test('文字放大后参数栏变高', () {
+    LayoutSpec spec(double s) =>
+        LayoutSpec(aspect: 1, slots: LayoutSpec.grid(1, 1), frame: FrameStyle.exifBar, info: filmOnly, textScale: s);
+    final small = contentRect(const Size(1000, 1000), spec(1));
+    final big = contentRect(const Size(1000, 1000), spec(2));
+    expect(big.height, lessThan(small.height));
+  });
+}

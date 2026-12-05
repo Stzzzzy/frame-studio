@@ -11,6 +11,9 @@ enum FitMode {
   fill,
 }
 
+/// 印框文字的对齐方式。split：左右两侧（参数栏默认）。
+enum CaptionAlign { left, center, right, split }
+
 /// 填充背景。
 enum FillBackground { solid, blur }
 
@@ -38,10 +41,14 @@ class Slot {
     this.imagePath,
     this.offset = Offset.zero,
     this.scale = 1.0,
+    this.focus = Offset.zero,
   });
 
   final Rect rect;
   final String? imagePath;
+
+  /// 裁切位置（Alignment 坐标，-1..1）：照片比格子大时，决定显示哪一部分。
+  final Offset focus;
   final Offset offset;
   final double scale;
 }
@@ -61,7 +68,18 @@ class LayoutSpec {
     this.gap = 0.01,
     this.info,
     this.fields = ShotInfo.allFields,
+    this.textScale = 1.0,
+    this.captionAlign,
   });
+
+  /// 文字大小倍数。
+  final double textScale;
+
+  /// 文字对齐；为空时参数栏用左右两侧，其它居中。
+  final CaptionAlign? captionAlign;
+
+  CaptionAlign get effectiveAlign =>
+      captionAlign ?? (frame == FrameStyle.exifBar ? CaptionAlign.split : CaptionAlign.center);
 
   /// 画布宽高比（平台比例，如 3/4）。
   final double aspect;
@@ -88,7 +106,7 @@ class LayoutSpec {
   /// 显示哪些字段（ShotInfo.fieldLabels 的键）。
   final Set<String> fields;
 
-  bool get hasText => info != null && info!.toCaption(fields).isNotEmpty;
+  bool get hasText => frame != FrameStyle.none && info != null && info!.toCaption(fields).isNotEmpty;
 
   LayoutSpec copyWith({double? aspect, double? contentAspect, List<Slot>? slots}) => LayoutSpec(
         aspect: aspect ?? this.aspect,
@@ -102,6 +120,8 @@ class LayoutSpec {
         gap: gap,
         info: info,
         fields: fields,
+        textScale: textScale,
+        captionAlign: captionAlign,
       );
 
   /// 生成 cols×rows 的网格拼图槽位。

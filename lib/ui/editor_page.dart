@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -47,7 +48,12 @@ class _EditorPageState extends State<EditorPage> {
 
   // 拼图：每个格子放哪张照片（可在画布上点选交换），以及自由拼图设置。
   List<PhotoItem?> _slotPhotos = [];
-  int? _activeSlot;
+  int? _activeSlot; // 拖动交换时高亮的目标格子
+  int? _dragSlot; // 正在拖动的格子
+  Offset _dragStartFocus = Offset.zero;
+  final _focus = <String, Offset>{}; // 每张照片的裁切位置
+  double _textScale = 1.0;
+  CaptionAlign? _captionAlign;
   bool _free = false;
   double _freeW = 3, _freeH = 4;
   int _freeCols = 3, _freeRows = 3;
@@ -91,7 +97,7 @@ class _EditorPageState extends State<EditorPage> {
     final base = LayoutSpec(
       aspect: 1,
       contentAspect: _aspect.isOriginal && p != null ? p.image.width / p.image.height : null,
-      slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: p?.path)],
+      slots: [Slot(rect: const Rect.fromLTWH(0, 0, 1, 1), imagePath: p?.path, focus: _focus[p?.path] ?? Offset.zero)],
       fitMode: _fit,
       background: _bg,
       backgroundColor: _frameColor,
@@ -99,6 +105,8 @@ class _EditorPageState extends State<EditorPage> {
       frameWidth: _frameWidth,
       info: info,
       fields: _fields,
+      textScale: _textScale,
+      captionAlign: _captionAlign,
     );
     return base.copyWith(aspect: _aspect.isOriginal ? canvasAspectForContent(base) : _aspect.ratio);
   }
@@ -119,7 +127,12 @@ class _EditorPageState extends State<EditorPage> {
       // 自由拼图：格子铺满画布，比例就是输入的比例。
       contentAspect: _free ? null : t.aspectWithGap(g),
       slots: [
-        for (var i = 0; i < slots.length; i++) Slot(rect: slots[i].rect, imagePath: _slotPhotos[i]?.path),
+        for (var i = 0; i < slots.length; i++)
+          Slot(
+            rect: slots[i].rect,
+            imagePath: _slotPhotos[i]?.path,
+            focus: _focus[_slotPhotos[i]?.path] ?? Offset.zero,
+          ),
       ],
       fitMode: _fit,
       background: _bg,
@@ -178,18 +191,57 @@ class _EditorPageState extends State<EditorPage> {
     }
   }
 
-  /// 画布点击（拼图模式）：先点一个格子选中，再点另一个格子交换；或选中后到候选区点照片放进去。
-  void _canvasTap(int i) {
-    if (_activeSlot == null) {
-      _activeSlot = i;
-    } else if (_activeSlot == i) {
+  // ---------- 画布拖动 ----------
+  // 在格子里拖动：调整这张照片的裁切位置；拖出格子到另一个格子上松手：两个格子交换照片。
+
+  PhotoItem? _photoInSlot(int i, bool collage) => collage ? _slotPhotos[i] : _current;
+
+  void _panStart(Offset pos, List<Rect> rects, bool collage) {
+    final i = rects.indexWhere((r) => r.contains(pos));
+    final p = i < 0 ? null : _photoInSlot(i, collage);
+    if (p == null) return;
+    _dragSlot = i;
+    _dragStartFocus = _focus[p.path] ?? Offset.zero;
+  }
+
+  void _panUpdate(Offset pos, Offset delta, List<Rect> rects, bool collage) {
+    final i = _dragSlot;
+    if (i == null) return;
+    final p = _photoInSlot(i, collage)!;
+    final over = collage ? rects.indexWhere((r) => r.contains(pos)) : i;
+    setState(() {
+      if (collage && over >= 0 && over != i) {
+        // 拖到了别的格子上：准备交换，裁切位置恢复。
+        _activeSlot = over;
+        _focus[p.path] = _dragStartFocus;
+        return;
+      }
       _activeSlot = null;
-    } else {
-      final a = _slotPhotos[_activeSlot!];
-      _slotPhotos[_activeSlot!] = _slotPhotos[i];
-      _slotPhotos[i] = a;
+      if (_fit != FitMode.crop) return;
+      final r = rects[i];
+      final w = p.image.width.toDouble(), h = p.image.height.toDouble();
+      final scale = math.max(r.width / w, r.height / h);
+      final overX = w * scale - r.width, overY = h * scale - r.height;
+      final f = _focus[p.path] ?? Offset.zero;
+      // 往右拖 → 看到照片更左边的部分。
+      _focus[p.path] = Offset(
+        overX > 1 ? (f.dx - delta.dx / (overX / 2)).clamp(-1.0, 1.0) : 0,
+        overY > 1 ? (f.dy - delta.dy / (overY / 2)).clamp(-1.0, 1.0) : 0,
+      );
+    });
+  }
+
+  void _panEnd() {
+    setState(() {
+      final i = _dragSlot, j = _activeSlot;
+      if (i != null && j != null) {
+        final a = _slotPhotos[i];
+        _slotPhotos[i] = _slotPhotos[j];
+        _slotPhotos[j] = a;
+      }
+      _dragSlot = null;
       _activeSlot = null;
-    }
+    });
   }
 
   Map<String, ui.Image> get _imageMap => {for (final p in _photos) p.path: p.image};
@@ -509,18 +561,19 @@ class _EditorPageState extends State<EditorPage> {
                   _activeSlot = null;
                 });
               },
-              builder: (context, cand, _) => GestureDetector(
-              onTapUp: collage
-                  ? (d) {
-                      final i = rects.indexWhere((r) => r.contains(d.localPosition));
-                      if (i >= 0) setState(() => _canvasTap(i));
-                    }
-                  : null,
+              builder: (context, cand, _) => MouseRegion(
+              cursor: _fit == FitMode.crop || collage ? SystemMouseCursors.grab : MouseCursor.defer,
+              child: GestureDetector(
+              onPanStart: (d) => _panStart(d.localPosition, rects, collage),
+              onPanUpdate: (d) => _panUpdate(d.localPosition, d.delta, rects, collage),
+              onPanEnd: (_) => _panEnd(),
+              onPanCancel: _panEnd,
               child: CustomPaint(
                 painter: _Preview(spec, _imageMap),
                 foregroundPainter: collage ? _SlotOverlay(rects, _activeSlot) : null,
                 size: box.biggest,
               ),
+            ),
             ),
             );
           }),
@@ -647,7 +700,10 @@ class _EditorPageState extends State<EditorPage> {
           (FrameStyle.blurCard, '模糊卡片'),
           (FrameStyle.even, '等宽边'),
           (FrameStyle.none, '无框'),
-        ], _frame, (v) => _frame = v,
+        ], _frame, (v) {
+          _frame = v;
+          _captionAlign = null;
+        },
             help: '参数栏：底部一条信息栏，左边机身镜头、右边参数日期。\n拍立得：底边加厚，参数居中。\n模糊卡片：原图模糊做背景，照片带圆角阴影。'),
         if (_frame != FrameStyle.blurCard && _frame != FrameStyle.none)
           _chips('边框颜色', const [
@@ -659,8 +715,34 @@ class _EditorPageState extends State<EditorPage> {
           _label('边框宽度'),
           Slider(value: _frameWidth, min: 0.01, max: 0.12, onChanged: (v) => setState(() => _frameWidth = v)),
         ],
+        if (_frame != FrameStyle.none) ...[
+          _label('文字大小'),
+          Slider(
+            value: _textScale,
+            min: 0.5,
+            max: 2.5,
+            divisions: 20,
+            label: '${(_textScale * 100).round()}%',
+            onChanged: (v) => setState(() => _textScale = v),
+          ),
+          _chips(
+            '文字位置',
+            [
+              if (_frame == FrameStyle.exifBar) (CaptionAlign.split, '左右两侧'),
+              (CaptionAlign.left, '靠左'),
+              (CaptionAlign.center, '居中'),
+              (CaptionAlign.right, '靠右'),
+            ],
+            _captionAlign ?? (_frame == FrameStyle.exifBar ? CaptionAlign.split : CaptionAlign.center),
+            (v) => _captionAlign = v,
+          ),
+        ],
         _ratioChips(),
-        if (!_aspect.isOriginal) _fitChips(),
+        if (!_aspect.isOriginal) ...[
+          _fitChips(),
+          if (_fit == FitMode.crop)
+            Text('在预览上拖动照片可以调整裁切位置。', style: Theme.of(context).textTheme.bodySmall),
+        ],
         Text('预览候选区里当前点中的照片；导出会把所有勾选的照片各自加框（共 ${_selected.length} 张）。',
             style: Theme.of(context).textTheme.bodySmall),
         const Divider(height: 24),
@@ -795,7 +877,9 @@ class _EditorPageState extends State<EditorPage> {
         _label('照片顺序'),
         Text(
           '• 在候选区按顺序点照片，依次放进格子 1、2、3…，再点一次取出\n'
-          '• 在画布上点一个格子（高亮），再点另一个格子交换；或再到候选区点一张照片放进去',
+          '• 把候选区的照片拖到某个格子上放进去\n'
+          '• 在画布上把一个格子拖到另一个格子上松手，两张交换\n'
+          '• 在格子里小范围拖动，调整这张照片的裁切位置（“裁切铺满”时）',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
