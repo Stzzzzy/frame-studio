@@ -28,6 +28,7 @@ import 'shot_info_panel.dart';
 
 /// 后台线程里读取 EXIF（必须是顶层函数）。
 Future<ShotInfo?> _readExif(Uint8List bytes) => shotInfoFromExif(bytes);
+Future<ShotInfo?> _readExifFile(String path) => shotInfoFromExifFile(path);
 
 enum EditorMode { frame, collage, split }
 
@@ -294,27 +295,43 @@ class _EditorPageState extends State<EditorPage> {
 
   // ---------- 导入 / 候选区 ----------
 
-  int _loading = 0; // 正在导入的数量
+  // 导入进度：已完成 / 总数，当前文件名。
+  int _importTotal = 0, _importDone = 0;
+  String _importName = '';
+  // 导出进度（0~1），null 表示没在导出。
+  double? _exportProgress;
+  String _exportLabel = '';
+
+  void _setExport(double v, String label) {
+    if (!mounted) return;
+    setState(() {
+      _exportProgress = v.clamp(0.0, 1.0);
+      _exportLabel = label;
+    });
+  }
 
   Future<void> _addFiles(Iterable<String> paths) async {
     final todo = paths
         .where((p) => _imageExts.contains(p.split('.').last.toLowerCase()) && !_photos.any((x) => x.path == p))
         .toList();
     if (todo.isEmpty) return;
-    setState(() => _loading = todo.length);
+    setState(() => _importTotal += todo.length);
     // 先让出一帧，让文件选择框立刻关闭、界面显示“正在导入”，再开始解码。
     await Future<void>.delayed(const Duration(milliseconds: 50));
     for (final path in todo) {
+      if (mounted) setState(() => _importName = path.split(RegExp(r'[\\/]')).last);
       try {
-        final bytes = await File(path).readAsBytes();
-        // EXIF 解析放到后台线程（只读文件开头），避免大图导入时界面卡住。
-        // JPEG 的 EXIF 在文件开头；TIFF 的参数可能在文件任意位置，整份交给后台读。
-        final head = Uint8List.fromList(
-            !isTiff(path) && bytes.length > 1 << 20 ? Uint8List.sublistView(bytes, 0, 1 << 20) : bytes);
+        final tiff = isTiff(path);
+        // TIFF 可能有 1 GB：不在界面线程整份读进内存，解码和 EXIF 都在后台按需读文件。
+        final bytes = tiff ? Uint8List(0) : await File(path).readAsBytes();
         ShotInfo? exif;
         try {
           // 用顶层函数，避免把界面对象带进后台线程（之前因此导致所有照片打开失败）。
-          exif = await compute(_readExif, head);
+          // JPEG 的 EXIF 在文件开头，只交前 1 MB；TIFF 的参数可能在任意位置，后台直接按位置读文件。
+          exif = tiff
+              ? await compute(_readExifFile, path)
+              : await compute(_readExif,
+                  Uint8List.fromList(bytes.length > 1 << 20 ? Uint8List.sublistView(bytes, 0, 1 << 20) : bytes));
         } catch (_) {
           exif = null; // 读不到 EXIF 不影响导入
         }
@@ -322,7 +339,7 @@ class _EditorPageState extends State<EditorPage> {
         final int origW, origH;
         final bool big;
         int bits = 8;
-        if (isTiff(path)) {
+        if (tiff) {
           // TIFF（含 16 位扫描件）：后台解码。
           final t = await decodeTiffFile(path, maxSide: kPreviewSide);
           image = t.image;
@@ -372,14 +389,19 @@ class _EditorPageState extends State<EditorPage> {
         setState(() {
           _photos.add(item);
           _current ??= item;
-          _loading--;
+          _importDone++;
         });
       } catch (e) {
-        setState(() => _loading--);
+        if (mounted) setState(() => _importDone++);
         _toast('无法打开 ${path.split(RegExp(r'[\\/]')).last}：$e');
       }
     }
-    if (mounted) setState(() => _loading = 0);
+    if (mounted && _importDone >= _importTotal) {
+      setState(() {
+        _importTotal = 0;
+        _importDone = 0;
+      });
+    }
   }
 
   Future<void> _pick() async {
@@ -487,11 +509,17 @@ class _EditorPageState extends State<EditorPage> {
             paths.add(path);
             File(path).createSync(); // 先占位，避免重名
           }
-          await splitFileCpu(_splitTask(p, outPaths: paths));
+          _setExport(0, '正在读取原图');
+          await splitFileCpu(_splitTask(p, outPaths: paths), onProgress: (v) {
+            final k = v <= 0.3 ? 0 : ((v - 0.3) / 0.7 * n).round();
+            _setExport(v, v < 0.3 ? '正在读取原图' : '正在切图 $k/$n');
+          });
         } else {
+          _setExport(0, '正在切图');
           final tiles = await splitImage(p.image, _splitGrid.$1, _splitGrid.$2,
               cellW: _cellEff.$1, cellH: _cellEff.$2, focus: _focusEff, zoom: _zoomEff);
           for (var i = 0; i < tiles.length; i++) {
+            _setExport(0.1 + 0.9 * i / tiles.length, '正在保存 ${i + 1}/${tiles.length}');
             await _savePng(tiles[i], _uniquePath(dir, names[i]));
           }
         }
@@ -499,13 +527,16 @@ class _EditorPageState extends State<EditorPage> {
       } else if (_mode == EditorMode.frame) {
         // 印框：每张勾选的照片各自加框导出（批量）。
         final list = _selected;
-        for (final p in list) {
+        for (final (i, p) in list.indexed) {
+          _setExport(i / list.length, '正在导出 ${i + 1}/${list.length}');
           final img = await renderLayout(_frameSpec(p), _imageMap);
           await _savePng(img, _uniquePath(dir, '${p.baseName}_frame'));
         }
         _toast('已导出 ${list.length} 张到 $dir');
       } else {
+        _setExport(0.3, '正在导出拼图');
         final img = await renderLayout(_collageSpec(), _imageMap);
+        _setExport(0.7, '正在保存拼图');
         await _savePng(img, _uniquePath(dir, 'collage_${DateTime.now().millisecondsSinceEpoch}'));
         _toast('已导出拼图 ${img.width}×${img.height} 到 $dir');
       }
@@ -513,7 +544,12 @@ class _EditorPageState extends State<EditorPage> {
     } catch (e) {
       _toast('导出失败：$e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _exportProgress = null;
+        });
+      }
     }
   }
 
@@ -551,7 +587,12 @@ class _EditorPageState extends State<EditorPage> {
     try {
       final List<ui.Image> tiles;
       if (_useCpuSplit(src)) {
-        final pngs = await splitFileCpu(_splitTask(src));
+        final n = _splitGrid.$1 * _splitGrid.$2;
+        _setExport(0, '正在读取原图');
+        final pngs = await splitFileCpu(_splitTask(src), onProgress: (v) {
+          final k = v <= 0.3 ? 0 : ((v - 0.3) / 0.7 * n).round();
+          _setExport(v, v < 0.3 ? '正在读取原图' : '正在切图 $k/$n');
+        });
         tiles = [];
         for (final b in pngs) {
           final sz = await encodedSize(b);
@@ -589,7 +630,12 @@ class _EditorPageState extends State<EditorPage> {
       _current = added.first;
       _toast('已加入候选区 ${added.length} 张，原图已取消勾选');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _exportProgress = null;
+        });
+      }
     }
   }
 
@@ -705,6 +751,41 @@ class _EditorPageState extends State<EditorPage> {
 
   // ---------- 界面 ----------
 
+  /// AppBar 下方的进度条：导入显示“x/总数 + 百分比”，导出显示步骤 + 百分比。
+  PreferredSizeWidget? _progressBar() {
+    final String label;
+    final double value;
+    if (_exportProgress != null) {
+      value = _exportProgress!;
+      label = '$_exportLabel  ${(value * 100).round()}%';
+    } else if (_importTotal > 0) {
+      value = _importDone / _importTotal;
+      label = '正在导入 ${math.min(_importDone + 1, _importTotal)}/$_importTotal  ${(value * 100).round()}%'
+          '${_importName.isEmpty ? '' : '  ·  $_importName'}';
+    } else {
+      return null;
+    }
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(30),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+        child: Row(children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: value, minHeight: 8),
+            ),
+          ),
+          const SizedBox(width: 12),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Text(label, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis),
+          ),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_mode == EditorMode.collage) _fitSlots(_slotCount);
@@ -742,13 +823,8 @@ class _EditorPageState extends State<EditorPage> {
         appBar: AppBar(
           title: Row(mainAxisSize: MainAxisSize.min, children: [
             const Text('Frame Studio'),
-            if (_loading > 0) ...[
-              const SizedBox(width: 16),
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 8),
-              Text('正在导入，还剩 $_loading 张', style: const TextStyle(fontSize: 13)),
-            ],
           ]),
+          bottom: _progressBar(),
           actions: [
             SegmentedButton<EditorMode>(
               segments: const [

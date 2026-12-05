@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -7,6 +8,7 @@ import 'package:flutter/painting.dart';
 import 'package:image/image.dart' as img;
 
 import 'split.dart';
+import 'tiff_decode.dart';
 
 /// 显卡单张纹理的安全上限（多数 Windows 显卡 / iPhone 为 16384）。超过的图在界面里用缩小版预览。
 const kMaxGpuSide = 16384;
@@ -58,12 +60,49 @@ class SplitTask {
   final List<String>? outPaths;
 }
 
-Future<List<Uint8List>> splitFileCpu(SplitTask t) => Isolate.run(() => _splitFile(t));
+/// 在后台线程切图；[onProgress] 收到 0~1 的进度（解码约占 30%，其余按块平均）。
+Future<List<Uint8List>> splitFileCpu(SplitTask t, {void Function(double)? onProgress}) async {
+  final port = ReceivePort();
+  final errPort = ReceivePort();
+  final iso = await Isolate.spawn(_splitEntry, (t, port.sendPort), onError: errPort.sendPort);
+  final done = Completer<List<Uint8List>>();
+  errPort.listen((m) {
+    if (!done.isCompleted) done.completeError(Exception('切图失败：${(m as List).first}'));
+  });
+  port.listen((m) {
+    if (m is double) {
+      onProgress?.call(m);
+    } else if (m is List<TransferableTypedData>) {
+      if (!done.isCompleted) done.complete([for (final d in m) d.materialize().asUint8List()]);
+    } else if (m is String) {
+      if (!done.isCompleted) done.completeError(Exception(m));
+    }
+  });
+  try {
+    return await done.future;
+  } finally {
+    port.close();
+    errPort.close();
+    iso.kill();
+  }
+}
 
-List<Uint8List> _splitFile(SplitTask t) {
-  final decoded = img.decodeImage(File(t.path).readAsBytesSync());
+void _splitEntry((SplitTask, SendPort) args) {
+  final (t, send) = args;
+  try {
+    final out = _splitFile(t, (p) => send.send(p));
+    send.send([for (final b in out) TransferableTypedData.fromList([b])]);
+  } catch (e) {
+    send.send('切图失败：$e');
+  }
+}
+
+List<Uint8List> _splitFile(SplitTask t, [void Function(double)? progress]) {
+  progress?.call(0.02);
+  final decoded = isTiff(t.path) ? readTiffImage(t.path).$1 : img.decodeImage(File(t.path).readAsBytesSync());
   if (decoded == null) throw Exception('无法解码 ${t.path}');
   final src = img.bakeOrientation(decoded); // 按 EXIF 方向转正，和预览一致
+  progress?.call(0.3);
   final crop = cropRectFor(
     Size(src.width.toDouble(), src.height.toDouble()),
     t.cols * t.cellW / (t.rows * t.cellH),
@@ -72,6 +111,7 @@ List<Uint8List> _splitFile(SplitTask t) {
   );
   final tw = crop.width / t.cols, th = crop.height / t.rows;
   final out = <Uint8List>[];
+  final total = t.cols * t.rows;
   var k = 0;
   for (var r = 0; r < t.rows; r++) {
     for (var c = 0; c < t.cols; c++) {
@@ -84,6 +124,7 @@ List<Uint8List> _splitFile(SplitTask t) {
         out.add(png);
       }
       k++;
+      progress?.call(0.3 + 0.7 * k / total);
     }
   }
   return out;

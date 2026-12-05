@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 
 import 'package:image/image.dart' as img;
 
+import 'tiff_reader.dart';
+
 /// Flutter 自带的解码器不支持 TIFF：用 image 包在后台线程解码（支持 8/16 位、LZW/ZIP 压缩等常见扫描仪 TIFF），
 /// 转成 8 位 RGBA 交给界面显示。超过 [maxSide] 的超大图同时缩小成预览版。
 bool isTiff(String path) {
@@ -29,9 +31,7 @@ class _Raw {
 
 _Raw _decode((String, int) args) {
   final (path, maxSide) = args;
-  final decoded = img.decodeTiff(File(path).readAsBytesSync());
-  if (decoded == null) throw Exception('无法解码 TIFF');
-  final bits = decoded.bitsPerChannel;
+  final (decoded, bits) = readTiffImage(path);
   var src = img.bakeOrientation(decoded);
   final ow = src.width, oh = src.height;
   // 超过显卡上限（长边 16384 或 1.2 亿像素）才缩小成预览版，其余保持原尺寸。
@@ -52,6 +52,18 @@ _Raw _decode((String, int) args) {
     oh,
     bits,
   );
+}
+
+/// 先用自己的读取器（正确处理 Photoshop 的 16 位压缩 + 预测器），不支持的写法再退回 image 包。
+(img.Image, int) readTiffImage(String path) {
+  try {
+    final r = readTiffFile(path);
+    return (r.image, r.bitsPerSample);
+  } catch (_) {
+    final d = img.decodeTiff(File(path).readAsBytesSync());
+    if (d == null) throw Exception('无法解码 TIFF');
+    return (d, d.bitsPerChannel);
+  }
 }
 
 Future<ui.Image> _fromRgba(Uint8List px, int w, int h) async {

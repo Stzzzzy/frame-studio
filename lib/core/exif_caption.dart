@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:exif/exif.dart';
@@ -5,8 +6,13 @@ import 'package:exif/exif.dart';
 import 'shot_info.dart';
 
 /// 从照片 EXIF 读取拍摄参数；没有 EXIF（例如胶片扫描件）时返回 null。
-Future<ShotInfo?> shotInfoFromExif(Uint8List bytes) async {
-  final tags = await readExifFromBytes(bytes);
+Future<ShotInfo?> shotInfoFromExif(Uint8List bytes) async => _fromTags(await readExifFromBytes(bytes));
+
+/// 直接从文件按需读取（不把整个文件读进内存，适合 1 GB 级的 TIFF）。
+Future<ShotInfo?> shotInfoFromExifFile(String path) async =>
+    _fromTags(await readExifFromFile(File(path), details: false));
+
+ShotInfo? _fromTags(Map<String, IfdTag> tags) {
   if (tags.isEmpty) return null;
   String t(String key) => tags[key]?.printable.trim() ?? '';
 
