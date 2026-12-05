@@ -86,7 +86,11 @@ class LayoutSpec {
     this.textColor,
     this.textFont = 'Inter',
     this.captionLines = ShotInfo.defaultLines,
+    this.cornerRadius = 0,
   });
+
+  /// 照片圆角半径，占画布短边的比例；0 = 直角（默认）。
+  final double cornerRadius;
 
   /// 文字排版：每行放哪些字段（顺序即显示顺序）。
   final List<List<String>> captionLines;
@@ -157,6 +161,7 @@ class LayoutSpec {
         textColor: textColor,
         textFont: textFont,
         captionLines: captionLines,
+        cornerRadius: cornerRadius,
       );
 
   /// 生成 cols×rows 的网格拼图槽位。

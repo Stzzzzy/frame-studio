@@ -141,7 +141,8 @@ void paintLayout(
   }
 
   final rects = slotRects(size, spec);
-  final radius = spec.frame == FrameStyle.blurCard ? size.shortestSide * 0.015 : 0.0;
+  // 照片圆角：默认直角，可在设置里调。
+  final radius = spec.cornerRadius * size.shortestSide;
   for (var i = 0; i < spec.slots.length; i++) {
     final slot = spec.slots[i];
     final img = slot.imagePath == null ? null : images[slot.imagePath];

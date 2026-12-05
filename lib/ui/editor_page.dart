@@ -67,6 +67,7 @@ class _EditorPageState extends State<EditorPage> {
   final _zoom = <String, double>{}; // 每张照片在格子里的放大倍数（≥1）
   double _zoomStart = 1;
   double _textScale = 1.0;
+  double _corner = 0; // 照片圆角（默认直角）
   CaptionAlign? _captionAlign;
   CollageKind _kind = CollageKind.template;
   bool get _free => _kind == CollageKind.grid;
@@ -150,6 +151,7 @@ class _EditorPageState extends State<EditorPage> {
       info: info,
       fields: _fields,
       captionLines: _lines,
+      cornerRadius: _corner,
       textScale: _textScale,
       captionAlign: _captionAlign,
       captionPlace: _captionPlace,
@@ -1283,6 +1285,8 @@ class _EditorPageState extends State<EditorPage> {
         if (_frame != FrameStyle.none) ...[
           _label('边框宽度'),
           Slider(value: _frameWidth, min: 0.01, max: 0.12, onChanged: (v) => setState(() => _frameWidth = v)),
+          _label(_corner == 0 ? '照片圆角：直角' : '照片圆角'),
+          Slider(value: _corner, min: 0, max: 0.04, onChanged: (v) => setState(() => _corner = v < 0.002 ? 0 : v)),
         ],
         _ratioChips(),
         if (!_aspect.isOriginal) ...[
