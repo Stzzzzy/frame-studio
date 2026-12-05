@@ -22,6 +22,7 @@ import '../core/renderer.dart';
 import '../core/settings.dart';
 import '../core/shot_info.dart';
 import '../core/split.dart';
+import '../core/tiff_decode.dart';
 import 'photo_tray.dart';
 import 'shot_info_panel.dart';
 
@@ -296,7 +297,9 @@ class _EditorPageState extends State<EditorPage> {
       try {
         final bytes = await File(path).readAsBytes();
         // EXIF 解析放到后台线程（只读文件开头），避免大图导入时界面卡住。
-        final head = Uint8List.fromList(bytes.length > 1 << 20 ? Uint8List.sublistView(bytes, 0, 1 << 20) : bytes);
+        // JPEG 的 EXIF 在文件开头；TIFF 的参数可能在文件任意位置，整份交给后台读。
+        final head = Uint8List.fromList(
+            !isTiff(path) && bytes.length > 1 << 20 ? Uint8List.sublistView(bytes, 0, 1 << 20) : bytes);
         ShotInfo? exif;
         try {
           // 用顶层函数，避免把界面对象带进后台线程（之前因此导致所有照片打开失败）。
@@ -304,29 +307,48 @@ class _EditorPageState extends State<EditorPage> {
         } catch (_) {
           exif = null; // 读不到 EXIF 不影响导入
         }
-        // 原图按原始像素解码，不做缩小。
-        final size = await encodedSize(bytes);
-        final big = needsPreviewDownscale(size.width, size.height);
-        // 普通图按原始像素解码；超大长图（超过显卡上限）用长边 8192 的缩小版预览，切图导出时再回到原文件按全分辨率切。
-        final image = (await (await ui.instantiateImageCodec(
-          bytes,
-          targetWidth: big && size.width >= size.height ? kPreviewSide : null,
-          targetHeight: big && size.height > size.width ? kPreviewSide : null,
-        ))
-                .getNextFrame())
-            .image;
-        final thumb = (await (await ui.instantiateImageCodec(bytes, targetWidth: 240)).getNextFrame()).image;
-        final origLong = math.max(size.width, size.height), decLong = math.max(image.width, image.height);
-        final k = big ? origLong / decLong : 1.0;
+        final ui.Image image, thumb;
+        final int origW, origH;
+        final bool big;
+        int bits = 8;
+        if (isTiff(path)) {
+          // TIFF（含 16 位扫描件）：后台解码。
+          final t = await decodeTiffFile(path, maxSide: kPreviewSide);
+          image = t.image;
+          thumb = t.thumb;
+          origW = t.origWidth;
+          origH = t.origHeight;
+          bits = t.bitsPerChannel;
+          big = origW != image.width;
+        } else {
+          final size = await encodedSize(bytes);
+          big = needsPreviewDownscale(size.width, size.height);
+          // 普通图按原始像素解码；超大长图（超过显卡上限）用长边 8192 的缩小版预览，切图导出时再回到原文件按全分辨率切。
+          image = (await (await ui.instantiateImageCodec(
+            bytes,
+            targetWidth: big && size.width >= size.height ? kPreviewSide : null,
+            targetHeight: big && size.height > size.width ? kPreviewSide : null,
+          ))
+                  .getNextFrame())
+              .image;
+          thumb = (await (await ui.instantiateImageCodec(bytes, targetWidth: 240)).getNextFrame()).image;
+          final origLong = math.max(size.width, size.height), decLong = math.max(image.width, image.height);
+          final k = big ? origLong / decLong : 1.0;
+          origW = (image.width * k).round();
+          origH = (image.height * k).round();
+        }
         final item = PhotoItem(
           path: path,
           image: image,
           thumb: thumb,
           info: exif ?? const ShotInfo(),
           hasExif: exif != null,
-          origWidth: (image.width * k).round(),
-          origHeight: (image.height * k).round(),
+          origWidth: origW,
+          origHeight: origH,
         );
+        if (bits > 8) {
+          _toast('${item.name} 是 $bits 位 TIFF：预览、印框、拼图按 8 位处理；切图导出保留 $bits 位（16 位 PNG）。');
+        }
         if (big) {
           _toast('${item.name} 是 ${item.origWidth}×${item.origHeight} 的超大图：预览用缩小版；切图会按原图全分辨率导出，印框/拼图受显卡限制最长边 $kMaxGpuSide。');
         }
@@ -350,7 +372,11 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   Future<void> _pick() async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.image, allowMultiple: true);
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: _imageExts.toList(),
+      allowMultiple: true,
+    );
     if (res != null) await _addFiles(res.files.map((f) => f.path).whereType<String>());
   }
 
@@ -490,6 +516,7 @@ class _EditorPageState extends State<EditorPage> {
   /// 超大图（预览是缩小版）或切出的块超过显卡上限时，用 CPU 按原文件切。
   bool _useCpuSplit(PhotoItem p) {
     if (!p.isFile || !cpuSplitSupported(p.path)) return false;
+    if (isTiff(p.path)) return true; // TIFF 一律按原文件切，保留 16 位
     final t = _tileSize(p);
     return p.downscaled || t.width > kMaxGpuSide || t.height > kMaxGpuSide;
   }
