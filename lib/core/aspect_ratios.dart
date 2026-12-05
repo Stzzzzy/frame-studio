@@ -43,7 +43,7 @@ const aspectPresets = <AspectPreset>[
   AspectPreset('小红书', '笔记竖图 3:4', 3, 4, platformSize: '1080×1440'),
   AspectPreset('小红书', '方图 1:1', 1, 1, platformSize: '1080×1080'),
   AspectPreset('小红书', '横图 4:3', 4, 3, platformSize: '1440×1080'),
-  AspectPreset('小红书', '全屏图 9:16', 9, 16, platformSize: '1080×1920'), // 待用户确认
+  AspectPreset('小红书', '全屏图 9:16', 9, 16, platformSize: '1080×1920'),
 ];
 
 List<String> get aspectGroups => aspectPresets.map((p) => p.group).toSet().toList();
