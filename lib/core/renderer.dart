@@ -149,16 +149,18 @@ Color _textColorOn(Color bg) => bg.computeLuminance() > 0.5 ? const Color(0xFF1E
 
 /// 一行里的一段：文字或 Logo 图片。
 class _Seg {
-  _Seg.text(TextPainter this.tp)
+  _Seg.text(TextPainter this.tp, {this.skew = 0})
       : img = null,
         width = tp.width,
         height = tp.height;
   _Seg.image(ui.Image this.img, double h)
       : tp = null,
+        skew = 0,
         height = h,
         width = h * img.width / img.height;
   final TextPainter? tp;
   final ui.Image? img;
+  final double skew;
   final double width;
   final double height;
 }
@@ -176,7 +178,14 @@ class _Line {
     final h = height;
     for (final s in segs) {
       final y = topLeft.dy + (h - s.height) / 2;
-      if (s.tp != null) {
+      if (s.tp != null && s.skew != 0) {
+        // 以文字底边为轴倾斜，看起来像斜体。
+        canvas.save();
+        canvas.translate(x, y + s.height);
+        canvas.skew(-s.skew, 0);
+        s.tp!.paint(canvas, Offset(0, -s.height));
+        canvas.restore();
+      } else if (s.tp != null) {
         s.tp!.paint(canvas, Offset(x, y));
       } else {
         final img = s.img!;
@@ -221,8 +230,10 @@ List<_Seg> _brandSegs(String text, List<BrandStyle> brands, double size, Color c
     if (logo != null) {
       segs.add(_Seg.image(logo, size * 1.15));
     } else {
-      segs.add(_Seg.text(_text(b.text, size, b.color ?? color,
-          font: b.font, weight: b.weight, width: b.width, spacing: b.spacing, italic: b.italic)));
+      segs.add(_Seg.text(
+          _text(b.text, size, b.color ?? color,
+              font: b.font, weight: b.weight, width: b.width, spacing: b.spacing, italic: b.italic),
+          skew: b.skew));
     }
   }
   if (sp.rest.isNotEmpty) {

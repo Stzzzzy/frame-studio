@@ -15,7 +15,15 @@ class PhotoTray extends StatelessWidget {
     required this.onAdd,
     this.dragging = false,
     this.badgeOf,
+    this.picked = const {},
+    this.onDeletePicked,
+    this.onClearPicked,
   });
+
+  /// Ctrl / Shift 多选中的照片。
+  final Set<PhotoItem> picked;
+  final VoidCallback? onDeletePicked;
+  final VoidCallback? onClearPicked;
 
   final List<PhotoItem> photos;
   final PhotoItem? current;
@@ -60,7 +68,10 @@ class PhotoTray extends StatelessWidget {
                       child: Container(
                         width: 112,
                         decoration: BoxDecoration(
-                          border: Border.all(color: isCur ? scheme.primary : Colors.transparent, width: 3),
+                          border: Border.all(
+                            color: picked.contains(p) ? scheme.tertiary : (isCur ? scheme.primary : Colors.transparent),
+                            width: 3,
+                          ),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Stack(fit: StackFit.expand, children: [
@@ -68,6 +79,7 @@ class PhotoTray extends StatelessWidget {
                             borderRadius: BorderRadius.circular(3),
                             child: RawImage(image: p.thumb, fit: BoxFit.cover),
                           ),
+                          if (picked.contains(p)) ColoredBox(color: scheme.tertiary.withValues(alpha: 0.25)),
                           Positioned(
                             left: 0,
                             top: 0,
@@ -142,9 +154,26 @@ class PhotoTray extends StatelessWidget {
                   },
                 ),
               ),
+              if (picked.length > 1 || (picked.isNotEmpty && onDeletePicked != null))
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Text('已选 ${picked.length} 张', style: const TextStyle(fontSize: 12)),
+                    const SizedBox(height: 4),
+                    FilledButton.tonalIcon(
+                      onPressed: onDeletePicked,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('删除所选'),
+                    ),
+                    TextButton(onPressed: onClearPicked, child: const Text('取消选择')),
+                  ]),
+                ),
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: IconButton.outlined(onPressed: onAdd, icon: const Icon(Icons.add), tooltip: '导入更多'),
+                child: Tooltip(
+                  message: '导入更多\n点击选中，Ctrl 点击多选，Shift 点击连选，Delete 键删除所选',
+                  child: IconButton.outlined(onPressed: onAdd, icon: const Icon(Icons.add)),
+                ),
               ),
             ]),
     );

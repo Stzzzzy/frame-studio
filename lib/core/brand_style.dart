@@ -12,6 +12,7 @@ class BrandStyle {
     this.spacing = 0.08,
     this.upper = true,
     this.italic = false,
+    this.skew = 0,
     this.color,
     this.aliases = const [],
   });
@@ -32,6 +33,9 @@ class BrandStyle {
   final bool upper;
   final bool italic;
 
+  /// 手动倾斜（字体本身没有斜体时用），0.2 约等于 11°。
+  final double skew;
+
   /// 品牌色；为空时用印框文字颜色。
   final Color? color;
 
@@ -50,8 +54,8 @@ class BrandStyle {
 const cameraBrands = <BrandStyle>[
   // Sony 字标是宽体、低对比的衬线字：用 Roboto Serif 加宽加粗近似。
   BrandStyle('sony', 'Sony', font: 'RobotoSerif', weight: 720, width: 150, spacing: 0.1),
-  // Hasselblad 字标是宽体、字距很大的无衬线大写：用 Archivo 加宽近似。
-  BrandStyle('hasselblad', 'Hasselblad', font: 'Archivo', weight: 520, width: 125, spacing: 0.3),
+  // Hasselblad 字标是斜体、带收笔粗细变化、字距很大的大写：用 Marcellus 倾斜加粗近似。
+  BrandStyle('hasselblad', 'Hasselblad', font: 'Marcellus', weight: 700, spacing: 0.34, skew: 0.22),
   BrandStyle('leica', 'Leica', font: 'Oswald', weight: 600, upper: false, spacing: 0.02, color: Color(0xFFE20612)),
   BrandStyle('fujifilm', 'Fujifilm', weight: 800, spacing: 0.04, aliases: ['fuji']),
   BrandStyle('nikon', 'Nikon', weight: 800, italic: true, spacing: 0.02),

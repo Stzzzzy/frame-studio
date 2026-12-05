@@ -37,6 +37,9 @@ flutter:
     - family: Archivo
       fonts:
         - asset: assets/fonts/Archivo.ttf
+    - family: Marcellus
+      fonts:
+        - asset: assets/fonts/Marcellus.ttf
     - family: SpaceMono
       fonts:
         - asset: assets/fonts/SpaceMono-Regular.ttf

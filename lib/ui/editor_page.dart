@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/aspect_ratios.dart';
 import '../core/collage_templates.dart';
@@ -353,7 +354,50 @@ class _EditorPageState extends State<EditorPage> {
     if (res != null) await _addFiles(res.files.map((f) => f.path).whereType<String>());
   }
 
+  // ---------- 候选区多选 ----------
+  final Set<PhotoItem> _picked = {};
+  PhotoItem? _pickAnchor;
+
+  /// 普通点击：选中这一张（并照常设为当前 / 放进拼图）；Ctrl（Mac 为 Cmd）点击：加选/取消；Shift 点击：从上次点的那张连选到这张。
+  void _trayTap(PhotoItem p) {
+    final kb = HardwareKeyboard.instance;
+    final ctrl = kb.isControlPressed || kb.isMetaPressed;
+    if (kb.isShiftPressed && _pickAnchor != null && _photos.contains(_pickAnchor)) {
+      final a = _photos.indexOf(_pickAnchor!), b = _photos.indexOf(p);
+      if (!ctrl) _picked.clear();
+      _picked.addAll(_photos.sublist(math.min(a, b), math.max(a, b) + 1));
+      return;
+    }
+    if (ctrl) {
+      _picked.contains(p) ? _picked.remove(p) : _picked.add(p);
+      _pickAnchor = p;
+      return;
+    }
+    _picked
+      ..clear()
+      ..add(p);
+    _pickAnchor = p;
+    _current = p;
+    if (_mode == EditorMode.collage) _trayTapInCollage(p);
+  }
+
+  void _deletePicked() {
+    if (_picked.isEmpty) return;
+    setState(() {
+      final n = _picked.length;
+      _photos.removeWhere(_picked.contains);
+      for (var i = 0; i < _slotPhotos.length; i++) {
+        if (_picked.contains(_slotPhotos[i])) _slotPhotos[i] = null;
+      }
+      if (_current != null && _picked.contains(_current)) _current = _photos.isEmpty ? null : _photos.first;
+      _picked.clear();
+      _pickAnchor = null;
+      _toast('已从候选区删除 $n 张（原文件不受影响）');
+    });
+  }
+
   void _remove(PhotoItem p) => setState(() {
+        _picked.remove(p);
         _photos.remove(p);
         if (identical(_current, p)) _current = _photos.isEmpty ? null : _photos.first;
       });
@@ -547,6 +591,9 @@ class _EditorPageState extends State<EditorPage> {
               height: 28,
               child: img == null
                   ? Center(
+                      child: Transform(
+                      alignment: Alignment.center,
+                      transform: Matrix4.skewX(-b.skew),
                       child: Text(b.text,
                           style: TextStyle(
                               fontFamily: b.font,
@@ -558,6 +605,7 @@ class _EditorPageState extends State<EditorPage> {
                               letterSpacing: 13 * b.spacing,
                               fontSize: 13,
                               color: b.color)),
+                      ),
                     )
                   : RawImage(image: img, fit: BoxFit.contain),
             ),
@@ -638,7 +686,21 @@ class _EditorPageState extends State<EditorPage> {
         setState(() => _dragging = false);
         _addFiles(d.files.map((f) => f.path));
       },
-      child: Scaffold(
+      child: Focus(
+        autofocus: true,
+        // Delete / Backspace 删除候选区里多选的照片；正在输入文字时不拦截。
+        onKeyEvent: (node, e) {
+          final key = e.logicalKey;
+          if (e is KeyDownEvent &&
+              (key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace) &&
+              _picked.isNotEmpty &&
+              !_isEditingText()) {
+            _deletePicked();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Scaffold(
         appBar: AppBar(
           title: Row(mainAxisSize: MainAxisSize.min, children: [
             const Text('Frame Studio'),
@@ -719,10 +781,10 @@ class _EditorPageState extends State<EditorPage> {
             photos: _photos,
             current: _current,
             dragging: _dragging,
-            onTap: (p) => setState(() {
-              _current = p;
-              if (_mode == EditorMode.collage) _trayTapInCollage(p);
-            }),
+            onTap: (p) => setState(() => _trayTap(p)),
+            picked: _picked,
+            onDeletePicked: _picked.isEmpty ? null : _deletePicked,
+            onClearPicked: () => setState(_picked.clear),
             badgeOf: _mode == EditorMode.collage
                 ? (p) {
                     final i = _slotPhotos.indexOf(p);
@@ -739,7 +801,14 @@ class _EditorPageState extends State<EditorPage> {
           ),
         ]),
       ),
+      ),
     );
+  }
+
+  bool _isEditingText() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText || ctx.findAncestorStateOfType<EditableTextState>() != null;
   }
 
   Widget _previewArea() {
