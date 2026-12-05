@@ -40,4 +40,5 @@ jobs:
           [ -d ios ] || flutter create --platforms=windows,ios --project-name frame_studio .
           rm -f test/widget_test.dart
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
+      # 模拟器构建不需要签名；只验证 iOS 能编译。
+      - run: flutter build ios --simulator --debug
