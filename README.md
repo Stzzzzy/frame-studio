@@ -5,19 +5,27 @@ Flutter 一套代码，**Windows 桌面版先行**，随后适配 iOS。
 
 完整技术方案见 [docs/plan.md](docs/plan.md)。
 
-## 当前进度
+## 功能
 
-骨架阶段：版面配置数据结构、统一渲染器、EXIF 参数水印文字、一个可选图/预览/导出的编辑页。
+- **印框**：白边、拍立得、相机参数水印。数码照片自动读 EXIF；胶片扫描件可手动填写机身、镜头、胶卷、光圈快门，并保存常用预设。
+- **拼图模板（按格子比例）**：三张 / 两张 XPan（65:24）纵向、九宫格、四宫格、3:4 并排等。
+- **比例**：通用比例（1:1、4:5、3:4、9:16、16:9…）+ 按平台分组（Instagram、微信、小红书）。
+- **切图**：一张图（如星空全景）切成 3×3 / 1×3 / 2×3 等，按从左到右、从上到下编号导出。
+- **不损失分辨率**：导出尺寸按原图像素计算（每张照片以不低于 1:1 的像素比例绘制），PNG 无损保存；切图直接取原图像素。
 
 ```
 lib/
   core/
     layout_spec.dart    # 版面配置：比例、槽位、印框、填充方式
-    aspect_ratios.dart  # 社交平台比例预设
+    aspect_ratios.dart  # 通用 + 平台比例预设
+    collage_templates.dart # 拼图模板（格子比例）
+    split.dart          # 单图切割
+    shot_info.dart      # 拍摄参数（EXIF / 胶片手动）与预设
     renderer.dart       # 预览与导出共用的渲染器
-    exif_caption.dart   # 从 EXIF 生成“机型 · 焦距 光圈 快门 ISO”
+    exif_caption.dart   # 从 EXIF 读取拍摄参数
   ui/
-    editor_page.dart    # MVP 编辑页
+    editor_page.dart    # 编辑页（印框/拼图、切图两种模式）
+    shot_info_panel.dart # 拍摄参数编辑面板
   main.dart
 ```
 

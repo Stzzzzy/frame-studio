@@ -45,9 +45,9 @@ class Slot {
 /// 渲染器据此统一输出预览和高清成品。可序列化成 JSON 存为模板。
 class LayoutSpec {
   const LayoutSpec({
-    required this.aspectWidth,
-    required this.aspectHeight,
+    required this.aspect,
     required this.slots,
+    this.contentAspect,
     this.fitMode = FitMode.fill,
     this.background = FillBackground.solid,
     this.backgroundColor = const Color(0xFFFFFFFF),
@@ -57,8 +57,13 @@ class LayoutSpec {
     this.caption,
   });
 
-  final int aspectWidth;
-  final int aspectHeight;
+  /// 画布宽高比（平台比例，如 3/4）。
+  final double aspect;
+
+  /// 照片/拼图内容区域的宽高比；为空则铺满印框内的区域。
+  /// 例如三张 XPan 纵向（65:72）放进小红书 3:4 画布，空白处用背景填充。
+  final double? contentAspect;
+
   final List<Slot> slots;
   final FitMode fitMode;
   final FillBackground background;

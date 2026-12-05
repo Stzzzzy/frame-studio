@@ -1,0 +1,43 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/painting.dart';
+
+/// 把一张图切成 cols×rows 块（如 3×3 九宫格发朋友圈）。
+/// 先按 cols×cellW : rows×cellH 居中裁切，保证每块都是 cellW:cellH（默认正方形），
+/// 再按从左到右、从上到下的顺序返回每一块。
+Future<List<ui.Image>> splitImage(
+  ui.Image src,
+  int cols,
+  int rows, {
+  double cellW = 1,
+  double cellH = 1,
+  Offset focus = Offset.zero, // -1..1，调整裁切位置
+}) async {
+  final srcSize = Size(src.width.toDouble(), src.height.toDouble());
+  final crop = cropRectFor(srcSize, cols * cellW / (rows * cellH), focus);
+  final tileW = crop.width / cols, tileH = crop.height / rows;
+  final outW = tileW.round(), outH = tileH.round();
+
+  final tiles = <ui.Image>[];
+  for (var r = 0; r < rows; r++) {
+    for (var c = 0; c < cols; c++) {
+      final rec = ui.PictureRecorder();
+      Canvas(rec).drawImageRect(
+        src,
+        Rect.fromLTWH(crop.left + c * tileW, crop.top + r * tileH, tileW, tileH),
+        Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+      tiles.add(await rec.endRecording().toImage(outW, outH));
+    }
+  }
+  return tiles;
+}
+
+/// 在 [src] 内取比例为 [aspect] 的最大裁切框，[focus] 控制偏移（Alignment 坐标）。
+Rect cropRectFor(Size src, double aspect, [Offset focus = Offset.zero]) {
+  final size = src.width / src.height > aspect
+      ? Size(src.height * aspect, src.height)
+      : Size(src.width, src.width / aspect);
+  return Alignment(focus.dx, focus.dy).inscribe(size, Offset.zero & src);
+}
