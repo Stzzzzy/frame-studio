@@ -88,6 +88,17 @@ class _EditorPageState extends State<EditorPage> {
   (double, double) _splitCell = (1, 1);
   Offset _splitFocus = Offset.zero;
   double _splitZoom = 1;
+  bool _splitOriginal = false; // 原图比例：整张图按行列平均切，不裁切
+
+  /// 实际使用的每张比例：原图比例模式下由原图尺寸和行列算出。
+  (double, double) get _cellEff {
+    final p = _current;
+    if (_splitOriginal && p != null) return (p.origWidth / _splitGrid.$1, p.origHeight / _splitGrid.$2);
+    return _splitCell;
+  }
+
+  Offset get _focusEff => _splitOriginal ? Offset.zero : _splitFocus;
+  double get _zoomEff => _splitOriginal ? 1 : _splitZoom;
 
   double _gap = 0.01; // 拼图间距（占内容短边比例）
   double _frameWidth = 0.04; // 边框宽度（占画布短边比例）
@@ -479,7 +490,7 @@ class _EditorPageState extends State<EditorPage> {
           await splitFileCpu(_splitTask(p, outPaths: paths));
         } else {
           final tiles = await splitImage(p.image, _splitGrid.$1, _splitGrid.$2,
-              cellW: _splitCell.$1, cellH: _splitCell.$2, focus: _splitFocus, zoom: _splitZoom);
+              cellW: _cellEff.$1, cellH: _cellEff.$2, focus: _focusEff, zoom: _zoomEff);
           for (var i = 0; i < tiles.length; i++) {
             await _savePng(tiles[i], _uniquePath(dir, names[i]));
           }
@@ -509,7 +520,7 @@ class _EditorPageState extends State<EditorPage> {
   /// 切出来每块的像素尺寸（按原图）。
   ({int width, int height}) _tileSize(PhotoItem p) {
     final crop = cropRectFor(Size(p.origWidth.toDouble(), p.origHeight.toDouble()),
-        _splitGrid.$1 * _splitCell.$1 / (_splitGrid.$2 * _splitCell.$2), _splitFocus, _splitZoom);
+        _splitGrid.$1 * _cellEff.$1 / (_splitGrid.$2 * _cellEff.$2), _focusEff, _zoomEff);
     return (width: (crop.width / _splitGrid.$1).round(), height: (crop.height / _splitGrid.$2).round());
   }
 
@@ -525,11 +536,11 @@ class _EditorPageState extends State<EditorPage> {
         path: p.path,
         cols: _splitGrid.$1,
         rows: _splitGrid.$2,
-        cellW: _splitCell.$1,
-        cellH: _splitCell.$2,
-        focusX: _splitFocus.dx,
-        focusY: _splitFocus.dy,
-        zoom: _splitZoom,
+        cellW: _cellEff.$1,
+        cellH: _cellEff.$2,
+        focusX: _focusEff.dx,
+        focusY: _focusEff.dy,
+        zoom: _zoomEff,
         outPaths: outPaths,
       );
 
@@ -555,7 +566,7 @@ class _EditorPageState extends State<EditorPage> {
         }
       } else {
         tiles = await splitImage(src.image, _splitGrid.$1, _splitGrid.$2,
-            cellW: _splitCell.$1, cellH: _splitCell.$2, focus: _splitFocus, zoom: _splitZoom);
+            cellW: _cellEff.$1, cellH: _cellEff.$2, focus: _focusEff, zoom: _zoomEff);
       }
       final insertAt = _photos.indexOf(src) + 1;
       final added = <PhotoItem>[];
@@ -927,17 +938,18 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   Widget _splitPreview(ui.Image img) {
-    final aspect = _splitGrid.$1 * _splitCell.$1 / (_splitGrid.$2 * _splitCell.$2);
+    final aspect = _splitGrid.$1 * _cellEff.$1 / (_splitGrid.$2 * _cellEff.$2);
     return AspectRatio(
       aspectRatio: img.width / img.height,
       child: LayoutBuilder(builder: (context, box) {
         final view = box.biggest;
-        final crop = cropRectFor(view, aspect, _splitFocus, _splitZoom);
+        final crop = cropRectFor(view, aspect, _focusEff, _zoomEff);
         return MouseRegion(
           cursor: SystemMouseCursors.move,
           child: GestureDetector(
             // 拖动移动裁切框
             onPanUpdate: (d) {
+              if (_splitOriginal) return;
               final freeX = (view.width - crop.width) / 2, freeY = (view.height - crop.height) / 2;
               setState(() {
                 _splitFocus = Offset(
@@ -949,7 +961,7 @@ class _EditorPageState extends State<EditorPage> {
             child: Listener(
               // 滚轮缩放裁切框
               onPointerSignal: (e) {
-                if (e is PointerScrollEvent) {
+                if (e is PointerScrollEvent && !_splitOriginal) {
                   setState(() => _splitZoom = (_splitZoom - e.scrollDelta.dy / 1000).clamp(0.2, 1.0));
                 }
               },
@@ -1292,7 +1304,22 @@ class _EditorPageState extends State<EditorPage> {
           _numField('列', _splitGrid.$1, (v) => _splitGrid = (v.toInt(), _splitGrid.$2), integer: true),
         ]),
         const SizedBox(height: 14),
-        _chips('每张比例', const [
+        Text('每张比例', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 6),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: true, label: Text('原图比例（不裁切）')),
+            ButtonSegment(value: false, label: Text('指定比例')),
+          ],
+          selected: {_splitOriginal},
+          onSelectionChanged: (v) => setState(() => _splitOriginal = v.first),
+        ),
+        const SizedBox(height: 8),
+        if (_splitOriginal)
+          Text('整张原图按上面的行列平均切开，不裁掉任何部分，每张的比例跟着原图走（比如 1 行 4 列就是竖着切成 4 条）。',
+              style: Theme.of(context).textTheme.bodySmall)
+        else ...[
+        _chips('', const [
           ((1.0, 1.0), '1:1'),
           ((3.0, 4.0), '3:4'),
           ((4.0, 5.0), '4:5'),
@@ -1330,6 +1357,7 @@ class _EditorPageState extends State<EditorPage> {
           icon: const Icon(Icons.center_focus_strong_outlined),
           label: const Text('重置为居中最大'),
         ),
+        ],
         const SizedBox(height: 8),
         if (tileInfo.isNotEmpty) Text(tileInfo, style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 4),
