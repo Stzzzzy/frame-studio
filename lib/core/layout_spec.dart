@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'shot_info.dart';
+
 /// 比例不符时的处理方式。
 enum FitMode {
   /// 裁切：铺满画布，超出部分裁掉。
@@ -22,8 +24,11 @@ enum FrameStyle {
   /// 拍立得式：底边加厚。
   polaroid,
 
-  /// 底部相机参数信息栏（读取 EXIF）。
+  /// 底部相机参数信息栏：左侧机身/镜头，右侧参数/日期，中间分隔线。
   exifBar,
+
+  /// 模糊背景卡片：放大模糊的原图做背景，照片居中带圆角和阴影，参数文字在下方。
+  blurCard,
 }
 
 /// 一个照片槽位：在画布上的位置（0–1 归一化坐标）以及照片在槽内的平移缩放。
@@ -54,7 +59,8 @@ class LayoutSpec {
     this.frame = FrameStyle.none,
     this.frameWidth = 0.04,
     this.gap = 0.01,
-    this.caption,
+    this.info,
+    this.fields = ShotInfo.allFields,
   });
 
   /// 画布宽高比（平台比例，如 3/4）。
@@ -76,8 +82,27 @@ class LayoutSpec {
   /// 拼图格子间距，占画布短边的比例。
   final double gap;
 
-  /// 信息栏文字（如“SONY A7C II · 35mm f/1.8 1/250s ISO100”）。
-  final String? caption;
+  /// 印在框上的拍摄参数；为空则不印文字。
+  final ShotInfo? info;
+
+  /// 显示哪些字段（ShotInfo.fieldLabels 的键）。
+  final Set<String> fields;
+
+  bool get hasText => info != null && info!.toCaption(fields).isNotEmpty;
+
+  LayoutSpec copyWith({double? aspect, double? contentAspect, List<Slot>? slots}) => LayoutSpec(
+        aspect: aspect ?? this.aspect,
+        contentAspect: contentAspect ?? this.contentAspect,
+        slots: slots ?? this.slots,
+        fitMode: fitMode,
+        background: background,
+        backgroundColor: backgroundColor,
+        frame: frame,
+        frameWidth: frameWidth,
+        gap: gap,
+        info: info,
+        fields: fields,
+      );
 
   /// 生成 cols×rows 的网格拼图槽位。
   static List<Slot> grid(int cols, int rows, {double gap = 0.01}) {

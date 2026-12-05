@@ -1,0 +1,36 @@
+import 'dart:ui' as ui;
+
+import 'shot_info.dart';
+
+/// 候选区里的一张照片。每张有自己的拍摄参数和“是否印参数”开关。
+class PhotoItem {
+  PhotoItem({required this.path, required this.image, required this.thumb, this.info = const ShotInfo(), this.hasExif = false});
+
+  final String path;
+  /// 原图（原始像素，用于导出）。
+  final ui.Image image;
+
+  /// 缩略图（候选区显示用）。
+  final ui.Image thumb;
+  ShotInfo info;
+
+  /// 是否读到了 EXIF（没有的多半是胶片扫描件）。
+  final bool hasExif;
+
+  /// 是否在这张照片上印参数。
+  bool printInfo = true;
+
+  /// 是否选用（参与拼图/批量导出）。
+  bool selected = true;
+
+  String get name {
+    final parts = path.split(RegExp(r'[\\/]'));
+    return parts.last;
+  }
+
+  String get baseName {
+    final n = name;
+    final dot = n.lastIndexOf('.');
+    return dot > 0 ? n.substring(0, dot) : n;
+  }
+}

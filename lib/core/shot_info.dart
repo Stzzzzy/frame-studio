@@ -48,20 +48,52 @@ class ShotInfo {
         date: date ?? this.date,
       );
 
-  /// 印框上的文字，最多两行：
-  ///   Leica M6 · Summicron 35mm f/2
-  ///   Kodak Portra 400 · 35mm f/8 1/125s ISO400 · 2026.12.05
-  String toCaption() {
-    final line1 = [camera, lens].where((s) => s.trim().isNotEmpty).join(' · ');
-    final params = [
-      if (focalLength.trim().isNotEmpty) '${focalLength.trim()}mm',
-      if (aperture.trim().isNotEmpty) 'f/${aperture.trim()}',
-      if (shutter.trim().isNotEmpty) '${shutter.trim()}s',
+  /// 可单独开关的字段（印框上显示哪些）。
+  static const fieldLabels = <String, String>{
+    'camera': '机身',
+    'lens': '镜头',
+    'film': '胶卷',
+    'focalLength': '焦距',
+    'aperture': '光圈',
+    'shutter': '快门',
+    'iso': 'ISO',
+    'date': '日期',
+  };
+
+  static const allFields = {'camera', 'lens', 'film', 'focalLength', 'aperture', 'shutter', 'iso', 'date'};
+
+  String value(String key, Set<String> fields) =>
+      fields.contains(key) ? (toJson()[key] ?? '').trim() : '';
+
+  /// 设备行：机身 · 镜头
+  String deviceLine([Set<String> fields = allFields]) =>
+      [value('camera', fields), value('lens', fields)].where((s) => s.isNotEmpty).join(' · ');
+
+  /// 参数行：35mm f/8 1/125s ISO400
+  String paramLine([Set<String> fields = allFields]) {
+    final f = value('focalLength', fields), a = value('aperture', fields), sh = value('shutter', fields);
+    final i = value('iso', fields), film = value('film', fields);
+    return [
+      if (f.isNotEmpty) '${f}mm',
+      if (a.isNotEmpty) 'f/$a',
+      if (sh.isNotEmpty) '${sh}s',
       // 胶片的 ISO 已体现在胶卷名里时不重复。
-      if (iso.trim().isNotEmpty && !film.contains(iso.trim())) 'ISO${iso.trim()}',
+      if (i.isNotEmpty && !film.contains(i)) 'ISO$i',
     ].join(' ');
-    final line2 = [film, params, date].where((s) => s.trim().isNotEmpty).join(' · ');
-    return [line1, line2].where((s) => s.isNotEmpty).join('\n');
+  }
+
+  /// 胶卷 · 日期
+  String filmDateLine([Set<String> fields = allFields]) =>
+      [value('film', fields), value('date', fields)].where((s) => s.isNotEmpty).join(' · ');
+
+  /// 两行文字：
+  ///   Leica M6 · Summicron 35mm f/2
+  ///   Kodak Portra 400 · f/8 1/125s · 2026.12.05
+  String toCaption([Set<String> fields = allFields]) {
+    final line2 = [value('film', fields), paramLine(fields), value('date', fields)]
+        .where((s) => s.isNotEmpty)
+        .join(' · ');
+    return [deviceLine(fields), line2].where((s) => s.isNotEmpty).join('\n');
   }
 
   Map<String, String> toJson() => {
@@ -109,6 +141,22 @@ class ShotPresetStore {
         : (jsonDecode(raw) as Map<String, dynamic>)
             .map((k, v) => MapEntry(k, ShotInfo.fromJson(v as Map<String, dynamic>)));
     return {...builtIn, ...user};
+  }
+
+  Future<Map<String, ShotInfo>> loadUser() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_key);
+    if (raw == null) return {};
+    return (jsonDecode(raw) as Map<String, dynamic>)
+        .map((k, v) => MapEntry(k, ShotInfo.fromJson(v as Map<String, dynamic>)));
+  }
+
+  Future<void> delete(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_key);
+    if (raw == null) return;
+    final map = jsonDecode(raw) as Map<String, dynamic>..remove(name);
+    await prefs.setString(_key, jsonEncode(map));
   }
 
   Future<void> save(String name, ShotInfo info) async {

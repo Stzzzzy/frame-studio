@@ -11,7 +11,15 @@ class FrameStudioApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Frame Studio',
-      theme: ThemeData(colorSchemeSeed: Colors.blueGrey, useMaterial3: true),
+      debugShowCheckedModeBanner: false,
+      // 深色界面：白色印框在深色背景上更清楚。
+      themeMode: ThemeMode.dark,
+      darkTheme: ThemeData(
+        brightness: Brightness.dark,
+        colorSchemeSeed: const Color(0xFFE0A050),
+        useMaterial3: true,
+      ),
+      theme: ThemeData(colorSchemeSeed: const Color(0xFFE0A050), useMaterial3: true),
       home: const EditorPage(),
     );
   }

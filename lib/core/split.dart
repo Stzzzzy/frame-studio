@@ -12,9 +12,10 @@ Future<List<ui.Image>> splitImage(
   double cellW = 1,
   double cellH = 1,
   Offset focus = Offset.zero, // -1..1，调整裁切位置
+  double zoom = 1, // 0.2..1，裁切框相对最大可用范围的大小
 }) async {
   final srcSize = Size(src.width.toDouble(), src.height.toDouble());
-  final crop = cropRectFor(srcSize, cols * cellW / (rows * cellH), focus);
+  final crop = cropRectFor(srcSize, cols * cellW / (rows * cellH), focus, zoom);
   final tileW = crop.width / cols, tileH = crop.height / rows;
   final outW = tileW.round(), outH = tileH.round();
 
@@ -34,10 +35,11 @@ Future<List<ui.Image>> splitImage(
   return tiles;
 }
 
-/// 在 [src] 内取比例为 [aspect] 的最大裁切框，[focus] 控制偏移（Alignment 坐标）。
-Rect cropRectFor(Size src, double aspect, [Offset focus = Offset.zero]) {
-  final size = src.width / src.height > aspect
+/// 在 [src] 内取比例为 [aspect] 的裁切框：[zoom]=1 为最大，[focus] 控制位置（Alignment 坐标，-1..1）。
+Rect cropRectFor(Size src, double aspect, [Offset focus = Offset.zero, double zoom = 1]) {
+  final max = src.width / src.height > aspect
       ? Size(src.height * aspect, src.height)
       : Size(src.width, src.width / aspect);
+  final size = max * zoom.clamp(0.05, 1.0);
   return Alignment(focus.dx, focus.dy).inscribe(size, Offset.zero & src);
 }

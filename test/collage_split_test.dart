@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frame_studio/core/collage_templates.dart';
+import 'package:frame_studio/core/aspect_ratios.dart';
 import 'package:frame_studio/core/split.dart';
 
 void main() {
@@ -20,5 +21,21 @@ void main() {
     expect(r.width, 2000);
     expect(r.height, 2000);
     expect(r.left, 2000);
+  });
+
+  test('推荐组合的模板和比例都存在；4 张 XPan 放进 9:16 时宽度占满', () {
+    for (final r in collageRecipes) {
+      expect(() => r.template, returnsNormally);
+      expect(aspectPresets.where((a) => a.group == r.aspectGroup && a.label == r.aspectLabel), hasLength(1));
+    }
+    final four = collageTemplates.firstWhere((t) => t.label == '四张 XPan 纵向');
+    expect(four.aspect, greaterThan(9 / 16)); // 比画布宽 → 宽度占满
+    expect(const CollageTemplate('5', 1, 5, 65, 24).aspect, lessThan(9 / 16)); // 5 条放不下
+  });
+
+  test('切图区域：缩小并移到右边', () {
+    final r = cropRectFor(const Size(6000, 2000), 1, const Offset(1, 0), 0.5);
+    expect(r.width, 1000);
+    expect(r.right, 6000);
   });
 }
