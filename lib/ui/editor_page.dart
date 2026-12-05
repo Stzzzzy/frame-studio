@@ -1,10 +1,10 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -19,6 +19,9 @@ import '../core/shot_info.dart';
 import '../core/split.dart';
 import 'photo_tray.dart';
 import 'shot_info_panel.dart';
+
+/// 后台线程里读取 EXIF（必须是顶层函数）。
+Future<ShotInfo?> _readExif(Uint8List bytes) => shotInfoFromExif(bytes);
 
 enum EditorMode { frame, collage, split }
 
@@ -207,8 +210,14 @@ class _EditorPageState extends State<EditorPage> {
       try {
         final bytes = await File(path).readAsBytes();
         // EXIF 解析放到后台线程（只读文件开头），避免大图导入时界面卡住。
-        final head = bytes.length > 1 << 20 ? Uint8List.sublistView(bytes, 0, 1 << 20) : bytes;
-        final exif = await Isolate.run(() => shotInfoFromExif(Uint8List.fromList(head)));
+        final head = Uint8List.fromList(bytes.length > 1 << 20 ? Uint8List.sublistView(bytes, 0, 1 << 20) : bytes);
+        ShotInfo? exif;
+        try {
+          // 用顶层函数，避免把界面对象带进后台线程（之前因此导致所有照片打开失败）。
+          exif = await compute(_readExif, head);
+        } catch (_) {
+          exif = null; // 读不到 EXIF 不影响导入
+        }
         // 原图按原始像素解码，不做缩小。
         final image = (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
         final thumb = (await (await ui.instantiateImageCodec(bytes, targetWidth: 240)).getNextFrame()).image;
@@ -226,7 +235,7 @@ class _EditorPageState extends State<EditorPage> {
         });
       } catch (e) {
         setState(() => _loading--);
-        _toast('无法打开 $path');
+        _toast('无法打开 ${path.split(RegExp(r'[\\/]')).last}：$e');
       }
     }
     if (mounted) setState(() => _loading = 0);
