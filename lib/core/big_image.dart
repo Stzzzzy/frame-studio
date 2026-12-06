@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 import 'package:image/image.dart' as img;
 
+import 'export.dart';
 import 'split.dart';
 import 'tiff_decode.dart';
 
@@ -61,7 +62,8 @@ class SplitTask {
 }
 
 /// 在后台线程切图；[onProgress] 收到 0~1 的进度（解码约占 30%，其余按块平均）。
-Future<List<Uint8List>> splitFileCpu(SplitTask t, {void Function(double)? onProgress}) async {
+/// [cancel] 被取消时立刻结束后台线程并抛出 [ExportCancelled]。
+Future<List<Uint8List>> splitFileCpu(SplitTask t, {void Function(double)? onProgress, CancelToken? cancel}) async {
   final port = ReceivePort();
   final errPort = ReceivePort();
   final iso = await Isolate.spawn(_splitEntry, (t, port.sendPort), onError: errPort.sendPort);
@@ -78,9 +80,13 @@ Future<List<Uint8List>> splitFileCpu(SplitTask t, {void Function(double)? onProg
       if (!done.isCompleted) done.completeError(Exception(m));
     }
   });
+  final watch = Timer.periodic(const Duration(milliseconds: 100), (_) {
+    if ((cancel?.isCancelled ?? false) && !done.isCompleted) done.completeError(ExportCancelled());
+  });
   try {
     return await done.future;
   } finally {
+    watch.cancel();
     port.close();
     errPort.close();
     iso.kill();

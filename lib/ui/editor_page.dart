@@ -10,9 +10,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_log.dart';
 import '../core/aspect_ratios.dart';
 import '../core/collage_templates.dart';
 import '../core/exif_caption.dart';
+import '../core/export.dart';
 import '../core/layout_spec.dart';
 import '../core/logo_store.dart';
 import '../core/big_image.dart';
@@ -454,9 +456,10 @@ class _EditorPageState extends State<EditorPage> {
           _current ??= item;
           _importDone++;
         });
-      } catch (e) {
+      } catch (e, st) {
         if (mounted) setState(() => _importDone++);
-        _toast('无法打开 ${path.split(RegExp(r'[\\/]')).last}：$e');
+        final log = await AppLog.error('导入失败：$path', e, st);
+        _toast('无法打开 ${path.split(RegExp(r'[\\/]')).last}：$e${log == null ? '' : '（详情见日志 $log）'}');
       }
     }
     if (mounted && _importDone >= _importTotal) {
@@ -547,15 +550,50 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   Future<void> _savePng(ui.Image img, String path) async {
-    // PNG 无损；导出像素按原图计算。
+    // PNG 无损；导出像素按原图计算。先确认显卡真的画出了内容，不保存空白（黑）图。
+    final raw = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (raw == null || isBlankRgba(raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes))) {
+      throw ExportError('渲染结果是空白（${img.width}×${img.height}），显卡没有画出任何内容，没有保存。');
+    }
     final png = await img.toByteData(format: ui.ImageByteFormat.png);
-    await File(path).writeAsBytes(png!.buffer.asUint8List());
+    if (png == null) throw ExportError('PNG 编码失败（${img.width}×${img.height}）。');
+    await File(path).writeAsBytes(png.buffer.asUint8List());
+  }
+
+  /// 正在进行的导出的取消标记（null 表示没在导出）。
+  CancelToken? _cancel;
+
+  /// 出错时弹窗显示具体错误，并写进日志文件。
+  Future<void> _showError(String title, Object e, StackTrace st) async {
+    final logPath = await AppLog.error(title, e, st);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SelectableText('$e${logPath == null ? '' : '\n\n详细信息已写入日志：\n$logPath'}'),
+        actions: [
+          if (logPath != null)
+            TextButton(
+              onPressed: () => Process.run('explorer.exe', ['/select,', logPath]),
+              child: const Text('打开日志位置'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
+        ],
+      ),
+    );
   }
 
   Future<void> _export() async {
     final dir = await _ensureOutDir();
     if (dir == null) return;
-    setState(() => _busy = true);
+    final cancel = CancelToken();
+    setState(() {
+      _busy = true;
+      _cancel = cancel;
+    });
+    final written = <String>[]; // 这次导出已写好的文件
+    var placeholders = <String>[]; // CPU 切图先占位的文件
     try {
       if (_mode == EditorMode.split) {
         final p = _current!;
@@ -572,8 +610,9 @@ class _EditorPageState extends State<EditorPage> {
             paths.add(path);
             File(path).createSync(); // 先占位，避免重名
           }
+          placeholders = paths;
           _setExport(0, '正在读取原图');
-          await splitFileCpu(_splitTask(p, outPaths: paths), onProgress: (v) {
+          await splitFileCpu(_splitTask(p, outPaths: paths), cancel: cancel, onProgress: (v) {
             final k = v <= 0.3 ? 0 : ((v - 0.3) / 0.7 * n).round();
             _setExport(v, v < 0.3 ? '正在读取原图' : '正在切图 $k/$n');
           });
@@ -582,8 +621,11 @@ class _EditorPageState extends State<EditorPage> {
           final tiles = await splitImage(p.image, _splitGrid.$1, _splitGrid.$2,
               cellW: _cellEff.$1, cellH: _cellEff.$2, focus: _focusEff, zoom: _zoomEff);
           for (var i = 0; i < tiles.length; i++) {
+            cancel.check();
             _setExport(0.1 + 0.9 * i / tiles.length, '正在保存 ${i + 1}/${tiles.length}');
-            await _savePng(tiles[i], _uniquePath(dir, names[i]));
+            final path = _uniquePath(dir, names[i]);
+            await _savePng(tiles[i], path);
+            written.add(path);
           }
         }
         _toast('已导出 $n 张（每张 ${tile.width}×${tile.height}）到 $dir');
@@ -591,25 +633,43 @@ class _EditorPageState extends State<EditorPage> {
         // 印框：每张勾选的照片各自加框导出（批量）。
         final list = _selected;
         for (final (i, p) in list.indexed) {
-          _setExport(i / list.length, '正在导出 ${i + 1}/${list.length}');
-          final img = await renderLayout(_frameSpec(p), _imageMap);
-          await _savePng(img, _uniquePath(dir, '${p.baseName}_frame'));
+          cancel.check();
+          final label = '正在导出 ${i + 1}/${list.length}';
+          final out = await renderLayoutPng(_frameSpec(p), _imageMap,
+              cancel: cancel, onProgress: (v) => _setExport((i + v) / list.length, label));
+          final path = _uniquePath(dir, '${p.baseName}_frame');
+          await File(path).writeAsBytes(out.png);
+          written.add(path);
         }
         _toast('已导出 ${list.length} 张到 $dir');
       } else {
-        _setExport(0.3, '正在导出拼图');
-        final img = await renderLayout(_collageSpec(), _imageMap);
-        _setExport(0.7, '正在保存拼图');
-        await _savePng(img, _uniquePath(dir, 'collage_${DateTime.now().millisecondsSinceEpoch}'));
-        _toast('已导出拼图 ${img.width}×${img.height} 到 $dir');
+        _setExport(0, '正在导出拼图');
+        final out = await renderLayoutPng(_collageSpec(), _imageMap,
+            cancel: cancel, onProgress: (v) => _setExport(v, v < 0.65 ? '正在渲染拼图' : '正在保存拼图'));
+        final path = _uniquePath(dir, 'collage_${DateTime.now().millisecondsSinceEpoch}');
+        await File(path).writeAsBytes(out.png);
+        written.add(path);
+        _toast('已导出拼图 ${out.width}×${out.height} 到 $dir');
       }
       if (_openAfterExport) await _openFolder(dir);
-    } catch (e) {
-      _toast('导出失败：$e');
+    } on ExportCancelled {
+      // 删掉还没写完的占位文件；已经写好的保留。
+      for (final f in placeholders) {
+        final file = File(f);
+        if (file.existsSync() && file.lengthSync() == 0) file.deleteSync();
+      }
+      _toast(written.isEmpty ? '已取消导出' : '已取消导出（已完成的 ${written.length} 张保留在 $dir）');
+    } catch (e, st) {
+      for (final f in placeholders) {
+        final file = File(f);
+        if (file.existsSync() && file.lengthSync() == 0) file.deleteSync();
+      }
+      await _showError('导出失败', e, st);
     } finally {
       if (mounted) {
         setState(() {
           _busy = false;
+          _cancel = null;
           _exportProgress = null;
         });
       }
@@ -692,6 +752,8 @@ class _EditorPageState extends State<EditorPage> {
       src.selected = false;
       _current = added.first;
       _toast('已加入候选区 ${added.length} 张，原图已取消勾选');
+    } catch (e, st) {
+      await _showError('切图失败', e, st);
     } finally {
       if (mounted) {
         setState(() {
@@ -856,6 +918,15 @@ class _EditorPageState extends State<EditorPage> {
             constraints: const BoxConstraints(maxWidth: 420),
             child: Text(label, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis),
           ),
+          if (_exportProgress != null && _cancel != null) ...[
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: _cancel!.isCancelled ? null : () => setState(() => _cancel!.cancel()),
+              icon: const Icon(Icons.close, size: 16),
+              label: Text(_cancel!.isCancelled ? '正在取消…' : '取消导出'),
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            ),
+          ],
         ]),
       ),
     );

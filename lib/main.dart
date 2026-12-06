@@ -1,8 +1,23 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
+import 'core/app_log.dart';
 import 'ui/editor_page.dart';
 
-void main() => runApp(const FrameStudioApp());
+void main() {
+  // 没被捕获的错误也写进日志。
+  final defaultOnError = FlutterError.onError;
+  FlutterError.onError = (d) {
+    AppLog.error('界面错误', d.exception, d.stack);
+    defaultOnError?.call(d);
+  };
+  PlatformDispatcher.instance.onError = (e, st) {
+    AppLog.error('未处理的错误', e, st);
+    return false;
+  };
+  runApp(const FrameStudioApp());
+}
 
 class FrameStudioApp extends StatelessWidget {
   const FrameStudioApp({super.key});
