@@ -42,6 +42,19 @@ lib/
    flutter run -d windows
    ```
 
+## 本地编译 Windows 版
+
+需要先打开 Windows 的“开发人员模式”（设置 → 系统 → 开发者选项）。然后运行：
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+```
+
+脚本会拉最新代码、首次自动生成 windows 目录、编译，并打开输出文件夹
+`build\windows\x64\runner\Release\`（拷到别的电脑要拷整个文件夹）。
+
+云端编译（GitHub Actions）已改为只手动触发：Actions → build → Run workflow。
+
 ## iOS
 
 iOS 必须在 macOS 上编译。没有 Mac 时，GitHub Actions（`.github/workflows/build.yml`）会在云端 Mac 上做无签名编译检查；

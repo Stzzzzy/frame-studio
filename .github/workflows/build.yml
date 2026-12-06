@@ -1,7 +1,7 @@
 name: build
 
 # 省 Actions 分钟数（私有仓库：Windows 按 2 倍、macOS 按 10 倍计费）：
-# - 日常在本机编译（H:\dev\build-frame-studio.ps1），推送代码不再自动编译。
+# - 日常在本机编译（scripts/build-windows.ps1），推送代码不再自动编译。
 # - 需要云端编译时手动触发：Actions → build → Run workflow（勾选 ios 才编译 iOS）。
 on:
   workflow_dispatch:
