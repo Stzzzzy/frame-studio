@@ -1,13 +1,9 @@
 name: build
 
 # 省 Actions 分钟数（私有仓库：Windows 按 2 倍、macOS 按 10 倍计费）：
-# - push 到 main 只编译 Windows；连续推送时自动取消旧的那次。
-# - iOS 只在手动触发（Actions → build → Run workflow，勾选 ios）时编译。
-# - 只改文档等不影响程序的文件时不编译。
+# - 日常在本机编译（H:\dev\build-frame-studio.ps1），推送代码不再自动编译。
+# - 需要云端编译时手动触发：Actions → build → Run workflow（勾选 ios 才编译 iOS）。
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md', 'LICENSE', '.gitignore']
   workflow_dispatch:
     inputs:
       ios:
