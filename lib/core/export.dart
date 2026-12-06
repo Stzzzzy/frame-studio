@@ -52,6 +52,30 @@ Future<Uint8List> _encodeInBackground(Uint8List rgba, int w, int h) {
   });
 }
 
+/// “社交媒体（小文件）”导出：长边上限和 JPEG 质量。
+/// 各平台展示时最长也就一两千像素（Instagram 1080 宽、小红书约 1440），2160 留有余量，看起来和原图一样清楚。
+const kSocialLongSide = 2160;
+const kSocialJpegQuality = 88;
+
+/// 把一张图缩到社交媒体尺寸并编码成 JPEG（同步版本，可在后台线程里直接用）。
+Uint8List socialJpeg(img.Image src) {
+  var im = src;
+  final long = math.max(im.width, im.height);
+  if (long > kSocialLongSide) {
+    im = im.width >= im.height
+        ? img.copyResize(im, width: kSocialLongSide, interpolation: img.Interpolation.average)
+        : img.copyResize(im, height: kSocialLongSide, interpolation: img.Interpolation.average);
+  }
+  if (im.numChannels == 4 || im.bitsPerChannel > 8) im = im.convert(numChannels: 3, format: img.Format.uint8);
+  return img.encodeJpg(im, quality: kSocialJpegQuality);
+}
+
+/// 在后台线程把 RGBA 像素缩小并编码成社交媒体 JPEG。
+Future<Uint8List> encodeSocialJpeg(Uint8List rgba, int w, int h) {
+  final data = TransferableTypedData.fromList([rgba]);
+  return Isolate.run(() => socialJpeg(img.Image.fromBytes(width: w, height: h, bytes: data.materialize(), numChannels: 4)));
+}
+
 /// 一张图里是否完全没有画出内容（所有像素都透明）。
 bool isBlankRgba(Uint8List rgba) {
   for (var i = 3; i < rgba.length; i += 4) {
@@ -60,16 +84,22 @@ bool isBlankRgba(Uint8List rgba) {
   return true;
 }
 
-/// 按 LayoutSpec 渲染并编码成 PNG。大画布自动分块渲染；任何一块没画出来就报错。
+/// 按 LayoutSpec 渲染并编码：默认原分辨率 PNG；[social] 为 true 时长边不超过 [kSocialLongSide] 的 JPEG。
+/// 大画布自动分块渲染；任何一块没画出来就报错。
 /// [width] 为空时按原图像素计算。[onProgress] 收到 0~1。
-Future<({Uint8List png, int width, int height})> renderLayoutPng(
+Future<({Uint8List bytes, int width, int height})> renderLayoutImage(
   LayoutSpec spec,
   Map<String, ui.Image> images, {
   int? width,
+  bool social = false,
   void Function(double)? onProgress,
   CancelToken? cancel,
 }) async {
   var w = width ?? nativeExportWidth(spec, images);
+  if (social) {
+    final long = math.max(w.toDouble(), w / spec.aspect);
+    if (long > kSocialLongSide) w = math.max(1, (w * kSocialLongSide / long).floor());
+  }
   // 总像素数上限（约 1.5 亿），避免内存不够。
   if (w * (w / spec.aspect) > kMaxExportPixels) w = math.sqrt(kMaxExportPixels * spec.aspect).floor();
   final h = math.max(1, (w / spec.aspect).round());
@@ -113,14 +143,19 @@ Future<({Uint8List png, int width, int height})> renderLayoutPng(
     cancel?.check();
     if (total == 1) {
       // 小画布：一次渲染，直接用系统的 PNG 编码（快）。
-      final (tile, _) = await renderTile(0, 0, w, h, 1);
+      final (tile, px) = await renderTile(0, 0, w, h, 1);
       try {
         onProgress?.call(0.6);
         cancel?.check();
+        if (social) {
+          final jpg = await encodeSocialJpeg(px, w, h);
+          onProgress?.call(1);
+          return (bytes: jpg, width: w, height: h);
+        }
         final png = await tile.toByteData(format: ui.ImageByteFormat.png);
         if (png == null) throw ExportError('PNG 编码失败（$w×$h）。');
         onProgress?.call(1);
-        return (png: png.buffer.asUint8List(), width: w, height: h);
+        return (bytes: png.buffer.asUint8List(), width: w, height: h);
       } finally {
         tile.dispose();
       }
@@ -151,10 +186,10 @@ Future<({Uint8List png, int width, int height})> renderLayoutPng(
     }
     cancel?.check();
     onProgress?.call(0.65);
-    final png = await _encodeInBackground(rgba, w, h);
+    final bytes = social ? await encodeSocialJpeg(rgba, w, h) : await _encodeInBackground(rgba, w, h);
     cancel?.check();
     onProgress?.call(1);
-    return (png: png, width: w, height: h);
+    return (bytes: bytes, width: w, height: h);
   } finally {
     picture.dispose();
   }

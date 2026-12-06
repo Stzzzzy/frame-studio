@@ -16,6 +16,13 @@ class AppSettings {
   static Future<void> setOpenAfterExport(bool v) async =>
       (await SharedPreferences.getInstance()).setBool(_openAfter, v);
 
+  static const _social = 'export_social';
+
+  /// 导出尺寸：false = 原分辨率 PNG，true = 社交媒体（小文件）JPEG。
+  static Future<bool> socialExport() async => (await SharedPreferences.getInstance()).getBool(_social) ?? false;
+
+  static Future<void> setSocialExport(bool v) async => (await SharedPreferences.getInstance()).setBool(_social, v);
+
   static Future<String?> outputDir() async => (await SharedPreferences.getInstance()).getString(_outDir);
 
   static Future<void> setOutputDir(String dir) async =>

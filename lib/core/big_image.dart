@@ -51,7 +51,11 @@ class SplitTask {
     required this.focusY,
     required this.zoom,
     this.outPaths,
+    this.social = false,
   });
+
+  /// 社交媒体（小文件）：每块长边不超过 2160 的 JPEG；否则原分辨率 PNG。
+  final bool social;
 
   final String path;
   final int cols, rows;
@@ -123,7 +127,7 @@ List<Uint8List> _splitFile(SplitTask t, [void Function(double)? progress]) {
     for (var c = 0; c < t.cols; c++) {
       final x = (crop.left + c * tw).round(), y = (crop.top + r * th).round();
       final tile = img.copyCrop(src, x: x, y: y, width: tw.round(), height: th.round());
-      final png = img.encodePng(tile, level: 4); // PNG 无损
+      final png = t.social ? socialJpeg(tile) : img.encodePng(tile, level: 4); // PNG 无损
       if (t.outPaths != null) {
         File(t.outPaths![k]).writeAsBytesSync(png);
       } else {

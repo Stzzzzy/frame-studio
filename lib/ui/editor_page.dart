@@ -77,6 +77,9 @@ class _EditorPageState extends State<EditorPage> {
   String _templateCategory = templateCategories.first;
   Map<String, ui.Image> _logos = {};
   bool _openAfterExport = true;
+
+  /// 导出尺寸：false = 原分辨率 PNG；true = 社交媒体（小文件）JPEG，长边 2160。
+  bool _social = false;
   double _freeW = 3, _freeH = 4;
   int _freeCols = 3, _freeRows = 3;
   bool _dividers = true;
@@ -125,6 +128,7 @@ class _EditorPageState extends State<EditorPage> {
     AppSettings.outputDir().then((d) => setState(() => _outDir = d));
     AppSettings.captionLines().then((l) => setState(() => _lines = l));
     AppSettings.openAfterExport().then((v) => setState(() => _openAfterExport = v));
+    AppSettings.socialExport().then((v) => setState(() => _social = v));
     LogoStore.loadAll().then((m) => setState(() => _logos = m)).catchError((_) {});
   }
 
@@ -540,13 +544,25 @@ class _EditorPageState extends State<EditorPage> {
 
   String _uniquePath(String dir, String base) {
     final sep = Platform.pathSeparator;
-    var path = '$dir$sep$base.png';
+    final ext = _social ? 'jpg' : 'png';
+    var path = '$dir$sep$base.$ext';
     var n = 2;
     while (File(path).existsSync()) {
-      path = '$dir$sep${base}_$n.png';
+      path = '$dir$sep${base}_$n.$ext';
       n++;
     }
     return path;
+  }
+
+  /// 保存切出来的一块：原分辨率 PNG，或社交媒体 JPEG。
+  Future<void> _saveTile(ui.Image img, String path) async {
+    if (!_social) return _savePng(img, path);
+    final raw = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final px = raw?.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes);
+    if (px == null || isBlankRgba(px)) {
+      throw ExportError('渲染结果是空白（${img.width}×${img.height}），显卡没有画出任何内容，没有保存。');
+    }
+    await File(path).writeAsBytes(await encodeSocialJpeg(px, img.width, img.height));
   }
 
   Future<void> _savePng(ui.Image img, String path) async {
@@ -612,7 +628,7 @@ class _EditorPageState extends State<EditorPage> {
           }
           placeholders = paths;
           _setExport(0, '正在读取原图');
-          await splitFileCpu(_splitTask(p, outPaths: paths), cancel: cancel, onProgress: (v) {
+          await splitFileCpu(_splitTask(p, outPaths: paths, social: _social), cancel: cancel, onProgress: (v) {
             final k = v <= 0.3 ? 0 : ((v - 0.3) / 0.7 * n).round();
             _setExport(v, v < 0.3 ? '正在读取原图' : '正在切图 $k/$n');
           });
@@ -624,30 +640,30 @@ class _EditorPageState extends State<EditorPage> {
             cancel.check();
             _setExport(0.1 + 0.9 * i / tiles.length, '正在保存 ${i + 1}/${tiles.length}');
             final path = _uniquePath(dir, names[i]);
-            await _savePng(tiles[i], path);
+            await _saveTile(tiles[i], path);
             written.add(path);
           }
         }
-        _toast('已导出 $n 张（每张 ${tile.width}×${tile.height}）到 $dir');
+        _toast(_social ? '已导出 $n 张（社交媒体小文件，长边不超过 $kSocialLongSide）到 $dir' : '已导出 $n 张（每张 ${tile.width}×${tile.height}）到 $dir');
       } else if (_mode == EditorMode.frame) {
         // 印框：每张勾选的照片各自加框导出（批量）。
         final list = _selected;
         for (final (i, p) in list.indexed) {
           cancel.check();
           final label = '正在导出 ${i + 1}/${list.length}';
-          final out = await renderLayoutPng(_frameSpec(p), _imageMap,
-              cancel: cancel, onProgress: (v) => _setExport((i + v) / list.length, label));
+          final out = await renderLayoutImage(_frameSpec(p), _imageMap,
+              social: _social, cancel: cancel, onProgress: (v) => _setExport((i + v) / list.length, label));
           final path = _uniquePath(dir, '${p.baseName}_frame');
-          await File(path).writeAsBytes(out.png);
+          await File(path).writeAsBytes(out.bytes);
           written.add(path);
         }
         _toast('已导出 ${list.length} 张到 $dir');
       } else {
         _setExport(0, '正在导出拼图');
-        final out = await renderLayoutPng(_collageSpec(), _imageMap,
-            cancel: cancel, onProgress: (v) => _setExport(v, v < 0.65 ? '正在渲染拼图' : '正在保存拼图'));
+        final out = await renderLayoutImage(_collageSpec(), _imageMap,
+            social: _social, cancel: cancel, onProgress: (v) => _setExport(v, v < 0.65 ? '正在渲染拼图' : '正在保存拼图'));
         final path = _uniquePath(dir, 'collage_${DateTime.now().millisecondsSinceEpoch}');
-        await File(path).writeAsBytes(out.png);
+        await File(path).writeAsBytes(out.bytes);
         written.add(path);
         _toast('已导出拼图 ${out.width}×${out.height} 到 $dir');
       }
@@ -691,7 +707,7 @@ class _EditorPageState extends State<EditorPage> {
     return p.downscaled || t.width > kMaxGpuSide || t.height > kMaxGpuSide;
   }
 
-  SplitTask _splitTask(PhotoItem p, {List<String>? outPaths}) => SplitTask(
+  SplitTask _splitTask(PhotoItem p, {List<String>? outPaths, bool social = false}) => SplitTask(
         path: p.path,
         cols: _splitGrid.$1,
         rows: _splitGrid.$2,
@@ -701,6 +717,7 @@ class _EditorPageState extends State<EditorPage> {
         focusY: _focusEff.dy,
         zoom: _zoomEff,
         outPaths: outPaths,
+        social: social,
       );
 
   /// 裁切/切图结果直接放进候选区，可再用来拼图或加框，不用导出再导入。
@@ -1013,14 +1030,24 @@ class _EditorPageState extends State<EditorPage> {
               ),
             ),
             PopupMenuButton<String>(
-              tooltip: '导出设置',
+              tooltip: '导出设置（原图 / 社交媒体小文件）',
               icon: const Icon(Icons.more_vert),
               itemBuilder: (_) => [
+                CheckedPopupMenuItem(value: 'orig', checked: !_social, child: const Text('导出原图（原分辨率 PNG，无损）')),
+                CheckedPopupMenuItem(
+                  value: 'social',
+                  checked: _social,
+                  child: const Text('导出社交媒体小文件（长边 $kSocialLongSide 的高质量 JPEG）'),
+                ),
+                const PopupMenuDivider(),
                 CheckedPopupMenuItem(value: 'open', checked: _openAfterExport, child: const Text('导出后打开文件夹')),
                 const PopupMenuItem(value: 'show', child: Text('现在打开输出文件夹')),
               ],
               onSelected: (v) {
-                if (v == 'open') {
+                if (v == 'orig' || v == 'social') {
+                  setState(() => _social = v == 'social');
+                  AppSettings.setSocialExport(_social);
+                } else if (v == 'open') {
                   setState(() => _openAfterExport = !_openAfterExport);
                   AppSettings.setOpenAfterExport(_openAfterExport);
                 } else if (_outDir != null) {
@@ -1034,7 +1061,7 @@ class _EditorPageState extends State<EditorPage> {
               icon: _busy
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.save_alt),
-              label: const Text('导出（原分辨率）'),
+              label: Text(_social ? '导出（小文件）' : '导出（原分辨率）'),
             ),
             const SizedBox(width: 12),
           ],
