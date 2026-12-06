@@ -393,17 +393,14 @@ class _EditorPageState extends State<EditorPage> {
         final tiff = isTiff(path);
         // TIFF 可能有 1 GB：不在界面线程整份读进内存，解码和 EXIF 都在后台按需读文件。
         final bytes = tiff ? Uint8List(0) : await File(path).readAsBytes();
-        ShotInfo? exif;
-        try {
-          // 用顶层函数，避免把界面对象带进后台线程（之前因此导致所有照片打开失败）。
-          // JPEG 的 EXIF 在文件开头，只交前 1 MB；TIFF 的参数可能在任意位置，后台直接按位置读文件。
-          exif = tiff
-              ? await compute(_readExifFile, path)
-              : await compute(_readExif,
-                  Uint8List.fromList(bytes.length > 1 << 20 ? Uint8List.sublistView(bytes, 0, 1 << 20) : bytes));
-        } catch (_) {
-          exif = null; // 读不到 EXIF 不影响导入
-        }
+        // 读 EXIF 在后台线程进行，和下面的解码同时跑，不用先等它。
+        // 用顶层函数，避免把界面对象带进后台线程（之前因此导致所有照片打开失败）。
+        // JPEG 的 EXIF 在文件开头，只交前 1 MB；TIFF 的参数可能在任意位置，后台直接按位置读文件。
+        final exifFuture = (tiff
+                ? compute(_readExifFile, path)
+                : compute(_readExif,
+                    Uint8List.fromList(bytes.length > 1 << 20 ? Uint8List.sublistView(bytes, 0, 1 << 20) : bytes)))
+            .then<ShotInfo?>((v) => v, onError: (_) => null); // 读不到 EXIF 不影响导入
         final ui.Image image, thumb;
         final int origW, origH;
         final bool big;
@@ -428,12 +425,14 @@ class _EditorPageState extends State<EditorPage> {
           ))
                   .getNextFrame())
               .image;
-          thumb = (await (await ui.instantiateImageCodec(bytes, targetWidth: 240)).getNextFrame()).image;
+          // 缩略图直接用已经解码好的图缩小（显卡几毫秒），不再把整张照片重新解码一遍。
+          thumb = await _thumbOf(image);
           final origLong = math.max(size.width, size.height), decLong = math.max(image.width, image.height);
           final k = big ? origLong / decLong : 1.0;
           origW = (image.width * k).round();
           origH = (image.height * k).round();
         }
+        final exif = await exifFuture;
         final item = PhotoItem(
           path: path,
           image: image,
