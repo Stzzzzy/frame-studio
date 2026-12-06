@@ -1,7 +1,7 @@
 # Frame Studio
 
 给照片自动加印框、印拍摄参数，做拼图，并按社交平台比例裁切或填充的桌面图片处理工具。
-用 Flutter 一套代码开发，**Windows 桌面版先行**，之后适配 iOS。全部在本地处理，不上传任何照片。
+目前支持 Windows，之后适配 iOS。全部在本地处理，不上传任何照片。
 
 技术方案见 [docs/plan.md](docs/plan.md)。
 
@@ -71,9 +71,17 @@
 - 多选后可以批量勾选 / 取消勾选 / 删除（Delete 键也可以删除）。
 - 拼图时可以按候选区顺序一键重新填充格子。
 
+## 下载
+
+在 [Releases](https://github.com/Stzzzzy/frame-studio/releases) 页面下载最新的 `FrameStudio-windows-x64-*.zip`，解压到任意文件夹，双击里面的 `frame_studio.exe` 就能用，不需要安装。
+
+- 需要 64 位 Windows 10 / 11。
+- 解压后整个文件夹要放在一起，不能只拿出 exe 单独用。
+- 想放到桌面：右键 `frame_studio.exe` → 发送到 → 桌面快捷方式。
+
 ## 使用方法
 
-1. **打开程序**：双击桌面上的 **Frame Studio** 快捷方式（指向 `build\windowsdunner\Releaserame_studio.exe`）。
+1. **打开程序**：双击 `frame_studio.exe`（或你建的桌面快捷方式）。
 2. **导入照片**：把照片拖进窗口，或点候选区右边的 **+**。导入的照片都放在底部候选区，三个模式共用。
 3. **选模式**：顶部切换 **印框 / 拼图 / 切图**，在右侧设置栏调整样式、比例、文字等，中间是实时预览。
    - 印框：候选区里打勾的照片会各自加框导出；点缩略图切换预览哪一张。
@@ -83,63 +91,19 @@
 5. **选导出尺寸**：点导出按钮左边的 **⋮**：
    - **导出原图**：原分辨率 PNG，无损，适合存档和打印；
    - **导出社交媒体小文件**：长边 2160 的高质量 JPEG（质量 88），适合发朋友圈、小红书、Instagram。
-   选过一次会记住，导出按钮上会显示当前是“原分辨率”还是“小文件”。
+
+   选过一次会记住，导出按钮上会显示当前是“原分辨率”还是“小文件”。同一个菜单最下面可以开关“导出后自动打开文件夹”。
 6. **导出**：点 **导出**。进度条显示当前步骤；想停下来就点旁边的 **取消导出**。
+
+**超大图**：长边超过 16384 像素或总像素超过 1.2 亿的照片，导入时会缩成长边 8192 的版本来显示和编辑（印框、拼图也用这个版本）；切图仍按原图全分辨率导出。
 
 **出问题时**：导入或导出失败会弹窗说明原因，弹窗里的“打开日志位置”可以直接找到日志文件：
 
 ```
-%APPDATA%\com.examplerame_studio\logsrame_studio.log
+%APPDATA%\com.example\frame_studio\logs\frame_studio.log
 ```
 
 反馈问题时把这个文件一起发过来，能更快定位。
-
-## 本地编译 Windows 版（推荐）
-
-日常在自己电脑上编译，不消耗 GitHub Actions 分钟数。
-
-**准备环境（只需一次）：**
-
-1. 安装 [Flutter SDK](https://docs.flutter.dev/get-started/install/windows)，并把 `flutter\bin` 加到 PATH。
-2. 安装 [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)（或完整的 Visual Studio），勾选 **“使用 C++ 的桌面开发”（Desktop development with C++）** 工作负载。
-3. 打开 Windows **开发人员模式**：设置 → 系统 → 开发者选项（Flutter 插件需要创建符号链接）。
-
-**编译：** 在仓库根目录运行
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
-```
-
-脚本会依次：`git pull` 拉最新代码 → 首次运行时用 `flutter create` 生成 `windows/` 平台目录 → `flutter pub get` → `flutter build windows --release` → 打开输出文件夹：
-
-```
-build\windows\x64\runner\Release\frame_studio.exe
-```
-
-拷到别的电脑时要拷**整个 `Release` 文件夹**，不能只拷 exe。编译前先关掉正在运行的 Frame Studio，否则新的 exe 写不进去。
-
-**开发调试：**
-
-```powershell
-flutter pub get
-flutter run -d windows
-flutter test        # 运行单元测试
-```
-
-## 云端编译（GitHub Actions）
-
-为了节省分钟数（私有仓库中 Windows 按 2 倍、macOS 按 10 倍计费），推送代码**不会**自动编译，只能手动触发：
-
-1. 打开仓库的 **Actions** → 左侧选择 **build** → 点 **Run workflow**。
-2. 默认只编译 Windows：跑测试并生成 Release，产物在运行页面的 Artifacts 里下载（`frame-studio-windows`，保留 14 天）。
-3. 勾选 **ios** 才会额外在云端 Mac 上做 iOS 无签名编译检查。
-
-配置文件：[`.github/workflows/build.yml`](.github/workflows/build.yml)。
-
-## iOS
-
-iOS 必须在 macOS 上编译。没有 Mac 时可以用上面的云端编译检查能否通过；
-真正装到 iPhone 需要 Apple 开发者账号（每年 99 美元），配置签名后通过 TestFlight 分发。
 
 ## 项目结构
 
@@ -170,7 +134,6 @@ lib/
     caption_lines_editor.dart # 参数分行排版编辑
     color_field.dart        # 颜色选择
 assets/fonts/               # 内置开源字体（SIL OFL）
-scripts/build-windows.ps1   # 本地编译脚本
 test/                       # 单元测试（含 16 位 TIFF 样本）
 ```
 
