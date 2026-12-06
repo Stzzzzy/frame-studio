@@ -446,7 +446,7 @@ class _EditorPageState extends State<EditorPage> {
           _toast('${item.name} 是 $bits 位 TIFF：预览、印框、拼图按 8 位处理；切图导出保留 $bits 位（16 位 PNG）。');
         }
         if (big) {
-          _toast('${item.name} 是 ${item.origWidth}×${item.origHeight} 的超大图：预览用缩小版；切图会按原图全分辨率导出，印框/拼图受显卡限制最长边 $kMaxGpuSide。');
+          _toast('${item.name} 是 ${item.origWidth}×${item.origHeight} 的超大图：预览用缩小版；切图会按原图全分辨率导出，印框/拼图用缩小版（长边 $kPreviewSide）。');
         }
         // 没有 EXIF 的（胶片扫描件）默认沿用上一张手动填写的机身/镜头/胶卷。
         if (exif == null && _current != null && !_current!.hasExif) {
