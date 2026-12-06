@@ -607,6 +607,7 @@ class _EditorPageState extends State<EditorPage> {
       _busy = true;
       _cancel = cancel;
     });
+    var done = '';
     final written = <String>[]; // 这次导出已写好的文件
     var placeholders = <String>[]; // CPU 切图先占位的文件
     try {
@@ -643,7 +644,7 @@ class _EditorPageState extends State<EditorPage> {
             written.add(path);
           }
         }
-        _toast(_social ? '已导出 $n 张（社交媒体小文件，长边不超过 $kSocialLongSide）到 $dir' : '已导出 $n 张（每张 ${tile.width}×${tile.height}）到 $dir');
+        done = _social ? '已导出 $n 张（社交媒体小文件，长边不超过 $kSocialLongSide）到 $dir' : '已导出 $n 张（每张 ${tile.width}×${tile.height}）到 $dir';
       } else if (_mode == EditorMode.frame) {
         // 印框：每张勾选的照片各自加框导出（批量）。
         final list = _selected;
@@ -656,7 +657,7 @@ class _EditorPageState extends State<EditorPage> {
           await File(path).writeAsBytes(out.bytes);
           written.add(path);
         }
-        _toast('已导出 ${list.length} 张到 $dir');
+        done = '已导出 ${list.length} 张到 $dir';
       } else {
         _setExport(0, '正在导出拼图');
         final out = await renderLayoutImage(_collageSpec(), _imageMap,
@@ -664,9 +665,14 @@ class _EditorPageState extends State<EditorPage> {
         final path = _uniquePath(dir, 'collage_${DateTime.now().millisecondsSinceEpoch}');
         await File(path).writeAsBytes(out.bytes);
         written.add(path);
-        _toast('已导出拼图 ${out.width}×${out.height} 到 $dir');
+        done = '已导出拼图 ${out.width}×${out.height} 到 $dir';
       }
-      if (_openAfterExport) await _openFolder(dir);
+      if (_openAfterExport) {
+        _toast(done);
+        await _openFolder(dir, select: written.isNotEmpty ? written.first : (placeholders.isNotEmpty ? placeholders.first : null));
+      } else {
+        _toast('$done\n（“导出后自动打开文件夹”已关闭，可在导出按钮左边的 ⋮ 菜单里打开）');
+      }
     } on ExportCancelled {
       // 删掉还没写完的占位文件；已经写好的保留。
       for (final f in placeholders) {
@@ -790,10 +796,11 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   /// 用系统文件管理器打开文件夹。
-  Future<void> _openFolder(String dir) async {
+  /// [select] 给出时，在文件夹里选中刚导出的那个文件。
+  Future<void> _openFolder(String dir, {String? select}) async {
     try {
       if (Platform.isWindows) {
-        await Process.run('explorer', [dir]);
+        await Process.run('explorer', select != null && File(select).existsSync() ? ['/select,', select] : [dir]);
       } else if (Platform.isMacOS) {
         await Process.run('open', [dir]);
       } else if (Platform.isLinux) {
@@ -1039,8 +1046,10 @@ class _EditorPageState extends State<EditorPage> {
                   child: const Text('导出社交媒体小文件（长边 $kSocialLongSide 的高质量 JPEG）'),
                 ),
                 const PopupMenuDivider(),
-                CheckedPopupMenuItem(value: 'open', checked: _openAfterExport, child: const Text('导出后打开文件夹')),
                 const PopupMenuItem(value: 'show', child: Text('现在打开输出文件夹')),
+                // 放在最下面，和导出尺寸隔开，避免选尺寸时误点关掉。
+                const PopupMenuDivider(),
+                CheckedPopupMenuItem(value: 'open', checked: _openAfterExport, child: const Text('导出后自动打开文件夹')),
               ],
               onSelected: (v) {
                 if (v == 'orig' || v == 'social') {
