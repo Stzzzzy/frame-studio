@@ -1,5 +1,5 @@
-﻿name: frame_studio
-description: 鑷姩鍗版銆佹嫾鍥俱€佹寜绀句氦骞冲彴姣斾緥瑁佸垏/濉厖鐨勫浘鐗囧鐞嗗簲鐢紙Windows + iOS锛夈€?
+name: frame_studio
+description: 自动印框、拼图、按社交平台比例裁切/填充的图片处理应用（Windows + iOS）。
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -23,7 +23,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  # 寮€婧愬瓧浣擄紙SIL Open Font License锛岃 assets/fonts/OFL-*.txt锛?
+  # 开源字体（SIL Open Font License，见 assets/fonts/OFL-*.txt）
   fonts:
     - family: Oswald
       fonts:
