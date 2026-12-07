@@ -1,7 +1,7 @@
 name: frame_studio
 description: 自动印框、拼图、按社交平台比例裁切/填充的图片处理应用（Windows + iOS）。
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: '>=3.8.0 <4.0.0'
