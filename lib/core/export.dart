@@ -194,3 +194,25 @@ Future<({Uint8List bytes, int width, int height})> renderLayoutImage(
     picture.dispose();
   }
 }
+
+/// 同时最多跑 [concurrency] 个任务（按顺序领取）。任何一个出错就不再领新任务，并把错误抛出。
+/// 批量导出用：一张在显卡上渲染时，另一张可以在后台压缩、写盘，互不等待。
+Future<void> runPool(int count, int concurrency, Future<void> Function(int i) task) async {
+  var next = 0;
+  Object? error;
+  StackTrace? stack;
+  Future<void> worker() async {
+    while (error == null && next < count) {
+      final i = next++;
+      try {
+        await task(i);
+      } catch (e, st) {
+        error ??= e;
+        stack ??= st;
+      }
+    }
+  }
+
+  await Future.wait([for (var k = 0; k < concurrency && k < count; k++) worker()]);
+  if (error != null) Error.throwWithStackTrace(error!, stack!);
+}

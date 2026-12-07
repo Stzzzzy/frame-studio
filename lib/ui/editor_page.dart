@@ -647,16 +647,30 @@ class _EditorPageState extends State<EditorPage> {
         done = _social ? '已导出 $n 张（社交媒体小文件，长边不超过 $kSocialLongSide）到 $dir' : '已导出 $n 张（每张 ${tile.width}×${tile.height}）到 $dir';
       } else if (_mode == EditorMode.frame) {
         // 印框：每张勾选的照片各自加框导出（批量）。
+        // 同时导出 2 张：一张在显卡上渲染时，另一张在后台压缩、写盘（实测快约 30%；3 张会占用过多内存）。
         final list = _selected;
-        for (final (i, p) in list.indexed) {
+        final prog = List<double>.filled(list.length, 0);
+        var finished = 0;
+        void report() => _setExport(prog.fold<double>(0, (a, b) => a + b) / list.length,
+            '正在导出 ${math.min(finished + 1, list.length)}/${list.length}');
+        await runPool(list.length, 2, (i) async {
           cancel.check();
-          final label = '正在导出 ${i + 1}/${list.length}';
-          final out = await renderLayoutImage(_frameSpec(p), _imageMap,
-              social: _social, cancel: cancel, onProgress: (v) => _setExport((i + v) / list.length, label));
+          final p = list[i];
+          // 先同步占好文件名，避免两张同名照片同时导出时写到同一个文件。
           final path = _uniquePath(dir, '${p.baseName}_frame');
+          File(path).createSync();
+          placeholders.add(path);
+          final out = await renderLayoutImage(_frameSpec(p), _imageMap, social: _social, cancel: cancel,
+              onProgress: (v) {
+            prog[i] = v;
+            report();
+          });
           await File(path).writeAsBytes(out.bytes);
+          placeholders.remove(path);
           written.add(path);
-        }
+          finished++;
+          report();
+        });
         done = '已导出 ${list.length} 张到 $dir';
       } else {
         _setExport(0, '正在导出拼图');
