@@ -138,7 +138,7 @@ class _EditorPageState extends State<EditorPage> {
     AppSettings.captionLines().then((l) => setState(() => _lines = l));
     AppSettings.openAfterExport().then((v) => setState(() => _openAfterExport = v));
     AppSettings.socialExport().then((v) => setState(() => _social = v));
-    AppSettings.blurStrength().then((v) => setState(() => _blur = v));
+    AppSettings.blurStrength().then((v) => setState(() => _blur = v.clamp(0.0, 1.0)));
     LogoStore.loadAll().then((m) => setState(() => _logos = m)).catchError((_) {});
   }
 

@@ -36,9 +36,9 @@ extension _ControlsPart on _EditorPageState {
       _label('模糊度 ${(_blur * 100).round()}%'),
       Slider(
         value: _blur,
-        min: 0.2,
-        max: 3,
-        divisions: 28,
+        min: 0,
+        max: 1,
+        divisions: 20,
         onChanged: (v) => _update(() => _blur = v),
         onChangeEnd: AppSettings.setBlurStrength,
       ),

@@ -27,6 +27,19 @@ void main() {
     expect(const LayoutSpec(aspect: 1, slots: [], frame: FrameStyle.none).hasText, isFalse);
   });
 
+  test('模糊度 0 到 100% 都能渲染（模糊卡片、完整 + 模糊背景）', () async {
+    final img = await _solid(300, 200);
+    for (final b in [0.0, 0.5, 1.0]) {
+      for (final spec in [
+        LayoutSpec(aspect: 1, slots: const [Slot(rect: Rect.fromLTWH(0, 0, 1, 1), imagePath: 'a')], frame: FrameStyle.blurCard, blurStrength: b),
+        LayoutSpec(aspect: 1, slots: const [Slot(rect: Rect.fromLTWH(0, 0, 1, 1), imagePath: 'a')], fitMode: FitMode.fill, background: FillBackground.blur, blurStrength: b),
+      ]) {
+        final out = await renderLayout(spec, {'a': img}, 200);
+        expect(out.width, 200, reason: 'blur=$b');
+      }
+    }
+  });
+
   test('各种印框 + 文字位置 + 裁切位置都能渲染', () async {
     final img = await _solid(300, 200);
     for (final f in FrameStyle.values) {
