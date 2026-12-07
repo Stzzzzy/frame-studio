@@ -68,6 +68,21 @@ extension _ExportPart on _EditorPageState {
     );
   }
 
+  /// 导出前把用到的照片换成原图（候选区里平时只放工作尺寸的版本，省内存）。
+  /// 返回替换后的图片表，以及这次新解码、用完要释放的图片。
+  Future<(Map<String, ui.Image>, List<ui.Image>)> _exportImages(Iterable<PhotoItem?> photos) async {
+    final map = _imageMap;
+    final owned = <ui.Image>[];
+    final loaded = <String>{};
+    for (final p in photos) {
+      if (p == null || !p.isFile || !p.downscaled || !loaded.add(p.path)) continue;
+      final full = await decodeForExport(p.path);
+      map[p.path] = full;
+      owned.add(full);
+    }
+    return (map, owned);
+  }
+
   Future<void> _export() async {
     final dir = await _ensureOutDir();
     if (dir == null) return;
@@ -106,9 +121,11 @@ extension _ExportPart on _EditorPageState {
             },
           );
         } else {
-          _setExport(0, '正在切图');
+          _setExport(0, '正在读取原图');
+          final (imgs, owned) = await _exportImages([p]);
+          _setExport(0.05, '正在切图');
           final tiles = await splitImage(
-            p.image,
+            imgs[p.path]!,
             _splitGrid.$1,
             _splitGrid.$2,
             cellW: _cellEff.$1,
@@ -122,6 +139,12 @@ extension _ExportPart on _EditorPageState {
             final path = _uniquePath(dir, names[i]);
             await _saveTile(tiles[i], path);
             written.add(path);
+          }
+          for (final t in tiles) {
+            t.dispose();
+          }
+          for (final o in owned) {
+            o.dispose();
           }
         }
         done = _social
@@ -144,16 +167,24 @@ extension _ExportPart on _EditorPageState {
           final path = _uniquePath(dir, '${p.baseName}_frame');
           File(path).createSync();
           placeholders.add(path);
-          final out = await renderLayoutImage(
-            _frameSpec(p),
-            _imageMap,
-            social: _social,
-            cancel: cancel,
-            onProgress: (v) {
-              prog[i] = v;
-              report();
-            },
-          );
+          final (imgs, owned) = await _exportImages([p]); // 读原图
+          final ({Uint8List bytes, int width, int height}) out;
+          try {
+            out = await renderLayoutImage(
+              _frameSpec(p),
+              imgs,
+              social: _social,
+              cancel: cancel,
+              onProgress: (v) {
+                prog[i] = v;
+                report();
+              },
+            );
+          } finally {
+            for (final o in owned) {
+              o.dispose();
+            }
+          }
           await File(path).writeAsBytes(out.bytes);
           placeholders.remove(path);
           written.add(path);
@@ -162,14 +193,23 @@ extension _ExportPart on _EditorPageState {
         });
         done = '已导出 ${list.length} 张到 $dir';
       } else {
-        _setExport(0, '正在导出拼图');
-        final out = await renderLayoutImage(
-          _collageSpec(),
-          _imageMap,
-          social: _social,
-          cancel: cancel,
-          onProgress: (v) => _setExport(v, v < 0.65 ? '正在渲染拼图' : '正在保存拼图'),
-        );
+        _setExport(0, '正在读取原图');
+        final spec = _collageSpec();
+        final (imgs, owned) = await _exportImages(_slotPhotos);
+        final ({Uint8List bytes, int width, int height}) out;
+        try {
+          out = await renderLayoutImage(
+            spec,
+            imgs,
+            social: _social,
+            cancel: cancel,
+            onProgress: (v) => _setExport(v, v < 0.65 ? '正在渲染拼图' : '正在保存拼图'),
+          );
+        } finally {
+          for (final o in owned) {
+            o.dispose();
+          }
+        }
         final path = _uniquePath(dir, 'collage_${DateTime.now().millisecondsSinceEpoch}');
         await File(path).writeAsBytes(out.bytes);
         written.add(path);
@@ -224,7 +264,7 @@ extension _ExportPart on _EditorPageState {
     if (!p.isFile || !cpuSplitSupported(p.path)) return false;
     if (isTiff(p.path)) return true; // TIFF 一律按原文件切，保留 16 位
     final t = _tileSize(p);
-    return p.downscaled || t.width > kMaxGpuSide || t.height > kMaxGpuSide;
+    return p.beyondGpu || t.width > kMaxGpuSide || t.height > kMaxGpuSide;
   }
 
   SplitTask _splitTask(PhotoItem p, {List<String>? outPaths, bool social = false}) => SplitTask(
@@ -269,8 +309,9 @@ extension _ExportPart on _EditorPageState {
           );
         }
       } else {
+        final (imgs, owned) = await _exportImages([src]);
         tiles = await splitImage(
-          src.image,
+          imgs[src.path]!,
           _splitGrid.$1,
           _splitGrid.$2,
           cellW: _cellEff.$1,
@@ -278,6 +319,9 @@ extension _ExportPart on _EditorPageState {
           focus: _focusEff,
           zoom: _zoomEff,
         );
+        for (final o in owned) {
+          o.dispose();
+        }
       }
       final insertAt = _photos.indexOf(src) + 1;
       final added = <PhotoItem>[];

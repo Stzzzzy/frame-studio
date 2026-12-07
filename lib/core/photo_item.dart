@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'big_image.dart';
 import 'shot_info.dart';
 
 /// 候选区里的一张照片。每张有自己的拍摄参数和“是否印参数”开关。
@@ -18,7 +19,11 @@ class PhotoItem {
   /// 原图真实尺寸。超大图的 [image] 是缩小版预览，切图导出时会回到原文件按原尺寸切。
   final int origWidth, origHeight;
 
+  /// [image] 比原图小（工作尺寸），导出时要回原文件读原图。
   bool get downscaled => origWidth != image.width;
+
+  /// 原图超过显卡上限：印框/拼图用长边 8192 的版本，切图走 CPU 按原文件切。
+  bool get beyondGpu => needsPreviewDownscale(origWidth, origHeight);
 
   /// 是否是磁盘上的原文件（切图/裁切产生的图片只在内存里）。
   bool get isFile => !path.startsWith('memory/');

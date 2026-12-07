@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -32,6 +33,37 @@ Future<({int width, int height})> encodedSize(Uint8List bytes) async {
 
 bool needsPreviewDownscale(int w, int h) =>
     w > kMaxGpuSide || h > kMaxGpuSide || w * h > kMaxGpuPixels;
+
+/// 候选区里平时用的“工作尺寸”：长边不超过这个值，预览和编辑都够用。
+/// 一张 4500 万像素的照片按原尺寸放在内存里要约 200 MB，工作尺寸只要约 36 MB；导出时再读原图。
+const kWorkSide = 3072;
+
+/// 按长边 [maxSide] 解码（原图更小时按原尺寸）。返回解码后的图和原图尺寸（已按 EXIF 方向转正）。
+Future<({ui.Image image, int origWidth, int origHeight})> decodeScaled(Uint8List bytes, int maxSide) async {
+  final size = await encodedSize(bytes);
+  final shrink = math.max(size.width, size.height) > maxSide;
+  final image = (await (await ui.instantiateImageCodec(
+    bytes,
+    targetWidth: shrink && size.width >= size.height ? maxSide : null,
+    targetHeight: shrink && size.height > size.width ? maxSide : null,
+  )).getNextFrame()).image;
+  // 解码器会按 EXIF 方向转正，宽高可能对调：按长边比例换算原图尺寸。
+  final k = math.max(size.width, size.height) / math.max(image.width, image.height);
+  return (image: image, origWidth: (image.width * k).round(), origHeight: (image.height * k).round());
+}
+
+/// 导出用的原图：普通照片按原始像素解码；超过显卡上限的超大图用长边 [kPreviewSide] 的缩小版。
+Future<ui.Image> decodeForExport(String path) async {
+  if (isTiff(path)) {
+    final t = await decodeTiffFile(path, maxSide: kPreviewSide);
+    t.thumb.dispose();
+    return t.image;
+  }
+  final bytes = await File(path).readAsBytes();
+  final size = await encodedSize(bytes);
+  final maxSide = needsPreviewDownscale(size.width, size.height) ? kPreviewSide : 1 << 30;
+  return (await decodeScaled(bytes, maxSide)).image;
+}
 
 /// CPU 切图支持的格式（HEIC 不支持，走显卡路径）。
 bool cpuSplitSupported(String path) {
