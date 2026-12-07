@@ -134,7 +134,7 @@ void paintLayout(
       Alignment.center.inscribe(cover.source, Offset.zero & src),
       full.inflate(size.shortestSide * 0.05),
       Paint()
-        ..imageFilter = ui.ImageFilter.blur(sigmaX: size.shortestSide / 25, sigmaY: size.shortestSide / 25),
+        ..imageFilter = ui.ImageFilter.blur(sigmaX: size.shortestSide / 25 * spec.blurStrength, sigmaY: size.shortestSide / 25 * spec.blurStrength),
     );
     if (spec.frame == FrameStyle.blurCard) canvas.drawRect(full, Paint()..color = const Color(0x33000000));
     canvas.restore();
@@ -442,7 +442,7 @@ void _paintImage(Canvas canvas, Rect r, ui.Image img, LayoutSpec spec, Slot slot
       img,
       Alignment.center.inscribe(cover.source, Offset.zero & src),
       r,
-      Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: r.shortestSide / 20, sigmaY: r.shortestSide / 20),
+      Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: r.shortestSide / 20 * spec.blurStrength, sigmaY: r.shortestSide / 20 * spec.blurStrength),
     );
   }
   canvas.drawImageRect(img, srcRect, dst, Paint()..filterQuality = FilterQuality.high);

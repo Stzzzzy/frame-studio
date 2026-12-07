@@ -16,6 +16,13 @@ class AppSettings {
   static Future<void> setOpenAfterExport(bool v) async =>
       (await SharedPreferences.getInstance()).setBool(_openAfter, v);
 
+  static const _blur = 'blur_strength';
+
+  /// 模糊卡片 / 模糊背景的模糊度倍数。
+  static Future<double> blurStrength() async => (await SharedPreferences.getInstance()).getDouble(_blur) ?? 1.0;
+
+  static Future<void> setBlurStrength(double v) async => (await SharedPreferences.getInstance()).setDouble(_blur, v);
+
   static const _social = 'export_social';
 
   /// 导出尺寸：false = 原分辨率 PNG，true = 社交媒体（小文件）JPEG。

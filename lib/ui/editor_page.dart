@@ -78,6 +78,7 @@ class _EditorPageState extends State<EditorPage> {
   double _zoomStart = 1;
   double _textScale = 1.0;
   double _corner = 0; // 照片圆角（默认直角）
+  double _blur = 1; // 模糊卡片 / 模糊背景的模糊度倍数
   CaptionAlign? _captionAlign;
   CollageKind _kind = CollageKind.template;
   bool get _free => _kind == CollageKind.grid;
@@ -137,6 +138,7 @@ class _EditorPageState extends State<EditorPage> {
     AppSettings.captionLines().then((l) => setState(() => _lines = l));
     AppSettings.openAfterExport().then((v) => setState(() => _openAfterExport = v));
     AppSettings.socialExport().then((v) => setState(() => _social = v));
+    AppSettings.blurStrength().then((v) => setState(() => _blur = v));
     LogoStore.loadAll().then((m) => setState(() => _logos = m)).catchError((_) {});
   }
 
@@ -146,6 +148,7 @@ class _EditorPageState extends State<EditorPage> {
   LayoutSpec _frameSpec(PhotoItem? p) {
     final info = p != null && p.printInfo && !p.info.isEmpty ? p.info : null;
     final base = LayoutSpec(
+      blurStrength: _blur,
       aspect: 1,
       // 原比例，或“完整放进”平台比例：照片保持自身比例居中，多出来的地方直接算作边框（只有一层边，不会框里再套一层留白）。
       contentAspect: (_aspect.isOriginal || _fit == FitMode.fill) && p != null ? p.image.width / p.image.height : null,
@@ -190,6 +193,7 @@ class _EditorPageState extends State<EditorPage> {
       final aspects = [for (final p in _slotPhotos) p == null ? 1.0 : p.image.width / p.image.height];
       final layout = stackLayout(aspects, vertical: _stackVertical, gap: g);
       final base = LayoutSpec(
+        blurStrength: _blur,
         aspect: 1,
         contentAspect: layout.aspect,
         slots: [
@@ -207,6 +211,7 @@ class _EditorPageState extends State<EditorPage> {
     final slots = t.slots(gap: g);
     _fitSlots(t.count);
     final base = LayoutSpec(
+      blurStrength: _blur,
       aspect: 1,
       // 自由拼图：格子铺满画布，比例就是输入的比例。
       contentAspect: _free ? null : t.aspectWithGap(g),

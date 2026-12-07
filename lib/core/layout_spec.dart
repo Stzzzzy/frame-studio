@@ -87,7 +87,11 @@ class LayoutSpec {
     this.textFont = 'Inter',
     this.captionLines = ShotInfo.defaultLines,
     this.cornerRadius = 0,
+    this.blurStrength = 1.0,
   });
+
+  /// 模糊卡片 / 模糊背景的模糊度倍数：1 = 默认，越大越模糊。
+  final double blurStrength;
 
   /// 照片圆角半径，占画布短边的比例；0 = 直角（默认）。
   final double cornerRadius;
@@ -162,6 +166,7 @@ class LayoutSpec {
         textFont: textFont,
         captionLines: captionLines,
         cornerRadius: cornerRadius,
+        blurStrength: blurStrength,
       );
 
   /// 生成 cols×rows 的网格拼图槽位。

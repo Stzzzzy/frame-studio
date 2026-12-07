@@ -74,13 +74,45 @@ extension _ExportPart on _EditorPageState {
     final map = _imageMap;
     final owned = <ui.Image>[];
     final loaded = <String>{};
-    for (final p in photos) {
-      if (p == null || !p.isFile || !p.downscaled || !loaded.add(p.path)) continue;
-      final full = await decodeForExport(p.path);
-      map[p.path] = full;
-      owned.add(full);
+    final todo = [
+      for (final p in photos)
+        if (p != null && p.isFile && p.downscaled && loaded.add(p.path)) p.path,
+    ];
+    // 同时读 2 张：读图时间约减半，多占的内存（约 50~150 MB）低于后面拼图那一步的峰值。
+    try {
+      await runPool(todo.length, 2, (i) async {
+        final full = await decodeForExport(todo[i]);
+        map[todo[i]] = full;
+        owned.add(full);
+      });
+    } catch (_) {
+      for (final im in owned) {
+        im.dispose();
+      }
+      rethrow;
     }
     return (map, owned);
+  }
+
+  /// 小文件导出时，预览版像素够不够：每张照片都能以不低于 1:1 画进长边 2160 的成品，就不用读原图。
+  bool _workEnough(LayoutSpec spec) {
+    if (!_social) return false;
+    final w = nativeExportWidth(spec, _imageMap);
+    return math.max(w.toDouble(), w / spec.aspect) >= kSocialLongSide - 1;
+  }
+
+  /// 小文件切图：预览版切出来的每块，不比小文件要的尺寸小。
+  bool _splitWorkEnough(PhotoItem p) {
+    if (!_social || !p.downscaled) return _social;
+    final crop = cropRectFor(
+      Size(p.image.width.toDouble(), p.image.height.toDouble()),
+      _splitGrid.$1 * _cellEff.$1 / (_splitGrid.$2 * _cellEff.$2),
+      _focusEff,
+      _zoomEff,
+    );
+    final workLong = math.max(crop.width / _splitGrid.$1, crop.height / _splitGrid.$2);
+    final t = _tileSize(p);
+    return workLong >= math.min(kSocialLongSide, math.max(t.width, t.height)) - 1;
   }
 
   Future<void> _export() async {
@@ -121,8 +153,8 @@ extension _ExportPart on _EditorPageState {
             },
           );
         } else {
-          _setExport(0, '正在读取原图');
-          final (imgs, owned) = await _exportImages([p]);
+          _setExport(0, _splitWorkEnough(p) ? '正在切图' : '正在读取原图');
+          final (imgs, owned) = _splitWorkEnough(p) ? (_imageMap, <ui.Image>[]) : await _exportImages([p]);
           _setExport(0.05, '正在切图');
           final tiles = await splitImage(
             imgs[p.path]!,
@@ -167,11 +199,13 @@ extension _ExportPart on _EditorPageState {
           final path = _uniquePath(dir, '${p.baseName}_frame');
           File(path).createSync();
           placeholders.add(path);
-          final (imgs, owned) = await _exportImages([p]); // 读原图
+          // 小文件且预览版够用时直接用预览版，否则读原图。
+          final spec = _frameSpec(p);
+          final (imgs, owned) = _workEnough(spec) ? (_imageMap, <ui.Image>[]) : await _exportImages([p]);
           final ({Uint8List bytes, int width, int height}) out;
           try {
             out = await renderLayoutImage(
-              _frameSpec(p),
+              spec,
               imgs,
               social: _social,
               cancel: cancel,
@@ -193,9 +227,10 @@ extension _ExportPart on _EditorPageState {
         });
         done = '已导出 ${list.length} 张到 $dir';
       } else {
-        _setExport(0, '正在读取原图');
         final spec = _collageSpec();
-        final (imgs, owned) = await _exportImages(_slotPhotos);
+        final useWork = _workEnough(spec);
+        _setExport(0, useWork ? '正在导出拼图' : '正在读取原图');
+        final (imgs, owned) = useWork ? (_imageMap, <ui.Image>[]) : await _exportImages(_slotPhotos);
         final ({Uint8List bytes, int width, int height}) out;
         try {
           out = await renderLayoutImage(

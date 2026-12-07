@@ -29,6 +29,24 @@ extension _ControlsPart on _EditorPageState {
     },
   );
 
+  /// 模糊卡片 / 完整 + 模糊 时显示模糊度滑块；松手时记住。
+  Widget _blurSlider() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _label('模糊度 ${(_blur * 100).round()}%'),
+      Slider(
+        value: _blur,
+        min: 0.2,
+        max: 3,
+        divisions: 28,
+        onChanged: (v) => _update(() => _blur = v),
+        onChangeEnd: AppSettings.setBlurStrength,
+      ),
+    ],
+  );
+
+  bool get _usesBlur => _frame == FrameStyle.blurCard || (!_aspect.isOriginal && _fit == FitMode.fill && _bg == FillBackground.blur);
+
   Widget _label(String t) => Padding(
     padding: const EdgeInsets.only(bottom: 4),
     child: Text(t, style: Theme.of(context).textTheme.titleSmall),
@@ -69,9 +87,11 @@ extension _ControlsPart on _EditorPageState {
           _label(_corner == 0 ? '照片圆角：直角' : '照片圆角'),
           Slider(value: _corner, min: 0, max: 0.04, onChanged: (v) => _update(() => _corner = v < 0.002 ? 0 : v)),
         ],
+        if (_frame == FrameStyle.blurCard) _blurSlider(),
         _ratioChips(),
         if (!_aspect.isOriginal) ...[
           _fitChips(),
+          if (_frame != FrameStyle.blurCard && _usesBlur) _blurSlider(),
           if (_fit == FitMode.crop) Text('在预览上拖动照片可以调整裁切位置，滚轮 / 双指缩放。', style: Theme.of(context).textTheme.bodySmall),
         ],
         Text('预览候选区里当前点中的照片；导出会把所有勾选的照片各自加框（共 ${_selected.length} 张）。', style: Theme.of(context).textTheme.bodySmall),
@@ -325,6 +345,7 @@ extension _ControlsPart on _EditorPageState {
             onChanged: (v) => _update(() => _dividerColor = v ?? _dividerColor),
           ),
         if (_kind != CollageKind.stack) _fitChips(),
+        if (_kind != CollageKind.stack && _fit == FitMode.fill && _bg == FillBackground.blur) _blurSlider(),
         const Divider(height: 24),
         _label('照片顺序'),
         Text(
