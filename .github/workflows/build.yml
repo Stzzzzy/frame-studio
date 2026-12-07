@@ -1,13 +1,20 @@
 name: build
 
-# 省 Actions 分钟数（私有仓库：Windows 按 2 倍、macOS 按 10 倍计费）：
-# - 日常在本机编译（scripts/build-windows.ps1），推送代码不再自动编译。
-# - 需要云端编译时手动触发：Actions → build → Run workflow（勾选 ios 才编译 iOS）。
+# 仓库公开后，标准编译机（windows-latest / macos-latest）不计费；不要换成 xlarge 等大型机（收费）。
+# 日常在本机编译 Windows 版；需要云端编译时手动触发：Actions → build → Run workflow，勾选要编译的平台。
 on:
   workflow_dispatch:
     inputs:
+      windows:
+        description: '编译 Windows'
+        type: boolean
+        default: false
+      macos:
+        description: '编译 macOS'
+        type: boolean
+        default: true
       ios:
-        description: '同时编译 iOS（macOS 分钟按 10 倍计费）'
+        description: '验证 iOS 能编译'
         type: boolean
         default: false
 
@@ -17,6 +24,7 @@ concurrency:
 
 jobs:
   windows:
+    if: inputs.windows
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -44,9 +52,41 @@ jobs:
           path: build/windows/x64/runner/Release/
           retention-days: 14
 
+  macos:
+    if: inputs.macos
+    runs-on: macos-latest  # 标准机，公开仓库免费
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: 生成平台目录
+        run: |
+          flutter create --platforms=macos --project-name frame_studio .
+          rm -f test/widget_test.dart
+          # 自用版本不开沙盒：可以读写任意文件夹、导出后打开 Finder（沙盒下只能访问用户每次选的文件）。
+          for f in macos/Runner/DebugProfile.entitlements macos/Runner/Release.entitlements; do
+            /usr/libexec/PlistBuddy -c "Set :com.apple.security.app-sandbox false" "$f"
+          done
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Frame Studio" macos/Runner/Info.plist ||             /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Frame Studio" macos/Runner/Info.plist
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build macos --release
+      - name: 打包 .app
+        run: |
+          cd build/macos/Build/Products/Release
+          ditto -c -k --keepParent frame_studio.app "$GITHUB_WORKSPACE/FrameStudio-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frame-studio-macos
+          path: FrameStudio-macos.zip
+          retention-days: 14
+
   ios:
-    # 只验证 iOS 能编译（无签名模拟器构建）；手动触发并勾选 ios 时才运行。
-    if: github.event_name == 'workflow_dispatch' && inputs.ios
+    # 只验证 iOS 能编译（无签名模拟器构建）。
+    if: inputs.ios
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

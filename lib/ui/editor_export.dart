@@ -59,7 +59,7 @@ extension _ExportPart on _EditorPageState {
         actions: [
           if (logPath != null)
             TextButton(
-              onPressed: () => Process.run('explorer.exe', ['/select,', logPath]),
+              onPressed: () => _openFolder(File(logPath).parent.path, select: logPath),
               child: const Text('打开日志位置'),
             ),
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
@@ -410,7 +410,7 @@ extension _ExportPart on _EditorPageState {
       if (Platform.isWindows) {
         await Process.run('explorer', select != null && File(select).existsSync() ? ['/select,', select] : [dir]);
       } else if (Platform.isMacOS) {
-        await Process.run('open', [dir]);
+        await Process.run('open', select != null && File(select).existsSync() ? ['-R', select] : [dir]);
       } else if (Platform.isLinux) {
         await Process.run('xdg-open', [dir]);
       }
